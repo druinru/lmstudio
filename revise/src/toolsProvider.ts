@@ -12,6 +12,7 @@ import {
   findCard,
   gradeCurrent,
   listDecks,
+  resolveDeckName,
   startSession,
 } from "./sessions";
 import { readCardsFile } from "./cardsFile";
@@ -24,6 +25,25 @@ import type { Quality } from "./types";
 function expandHome(p: string): string {
   if (p.startsWith("~")) return path.join(os.homedir(), p.slice(1));
   return p;
+}
+
+async function resolveDeckOrError(
+  revisePath: string,
+  eleve: string,
+  requested: string,
+): Promise<{ ok: true; deck: string } | { ok: false; error: string }> {
+  const r = await resolveDeckName(revisePath, eleve, requested);
+  if (r.resolved) return { ok: true, deck: r.resolved };
+  if (r.available.length === 0) {
+    return {
+      ok: false,
+      error: `Aucun deck trouvé pour l'élève "${eleve}" sous "${revisePath}". Crée un dossier <revisePath>/${eleve}/decks/<nom>/ avec un fichier cards.md, ou appelle revise_list_decks pour vérifier la configuration.`,
+    };
+  }
+  return {
+    ok: false,
+    error: `Deck "${requested}" introuvable. Decks disponibles : ${r.available.join(", ")}. Vérifie le nom exact (les tirets et la casse comptent) ou appelle revise_list_decks.`,
+  };
 }
 
 export async function toolsProvider(ctl: ToolsProviderController) {
@@ -125,12 +145,15 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     implementation: async (args, ctx) => {
       ctx.status(`Loading deck "${args.deck}"…`);
       try {
-        const result = await startSession(revisePath, eleve, args.deck, sessionMaxCards);
+        const r = await resolveDeckOrError(revisePath, eleve, args.deck);
+        if (!r.ok) return { error: r.error };
+        const deck = r.deck;
+        const result = await startSession(revisePath, eleve, deck, sessionMaxCards);
         for (const w of result.warnings) ctx.warn(w);
         if (!result.current) {
           ctx.status("Nothing due today.");
           return {
-            deck: args.deck,
+            deck,
             deck_title: result.deck_title,
             total_due: 0,
             message: "Nothing is due on this deck today. Come back tomorrow or pick another deck.",
@@ -140,7 +163,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           `${result.capped_to}/${result.total_due} card(s) queued. Showing card 1.`,
         );
         return {
-          deck: args.deck,
+          deck,
           deck_title: result.deck_title,
           total_due: result.total_due,
           session_size: result.capped_to,
@@ -193,10 +216,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     implementation: async (args, ctx) => {
       ctx.status(`Grading ${args.card_id} = q${args.quality}…`);
       try {
+        const r = await resolveDeckOrError(revisePath, eleve, args.deck);
+        if (!r.ok) return { error: r.error };
         const result = await gradeCurrent(
           revisePath,
           eleve,
-          args.deck,
+          r.deck,
           args.card_id,
           args.quality as Quality,
         );
@@ -237,7 +262,9 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       ctx.status("Computing progress…");
       try {
         if (args.deck) {
-          const p = await deckProgress(revisePath, eleve, args.deck);
+          const r = await resolveDeckOrError(revisePath, eleve, args.deck);
+          if (!r.ok) return { error: r.error };
+          const p = await deckProgress(revisePath, eleve, r.deck);
           ctx.status(
             `Done — ${p.due_today} due, ${p.in_srs}/${p.total_cards} in SRS.`,
           );
@@ -270,10 +297,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     implementation: async (args, ctx) => {
       ctx.status(`Aborting session on "${args.deck}"…`);
       try {
-        const paths = deckPaths(revisePath, eleve, args.deck);
+        const r = await resolveDeckOrError(revisePath, eleve, args.deck);
+        if (!r.ok) return { error: r.error };
+        const paths = deckPaths(revisePath, eleve, r.deck);
         await clearSession(paths.sessionPath);
         ctx.status("Session aborted.");
-        return { deck: args.deck, aborted: true };
+        return { deck: r.deck, aborted: true };
       } catch (e) {
         return { error: e instanceof Error ? e.message : String(e) };
       }
@@ -304,13 +333,16 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     implementation: async (args, ctx) => {
       ctx.status(`Building HTML session for "${args.deck}"…`);
       try {
-        const paths = deckPaths(revisePath, eleve, args.deck);
+        const r = await resolveDeckOrError(revisePath, eleve, args.deck);
+        if (!r.ok) return { error: r.error };
+        const deck = r.deck;
+        const paths = deckPaths(revisePath, eleve, deck);
         const parsed = await readCardsFile(paths.cardsPath);
         const today = todayISO();
         const state = await readState(
           paths.statePath,
-          args.deck,
-          parsed.meta.deck_title ?? args.deck,
+          deck,
+          parsed.meta.deck_title ?? deck,
           today,
         );
         const eligible = eligibleCards(parsed);
@@ -329,21 +361,21 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         if (queue.length === 0) {
           ctx.status("Nothing due — no page generated.");
           return {
-            deck: args.deck,
+            deck,
             total_due: 0,
             opened: false,
             message: "Nothing is due on this deck today. No HTML page generated.",
           };
         }
-        const html = buildHtml(parsed.meta.deck_title ?? args.deck, queue);
-        const opened = await writeAndOpen(html, args.deck);
+        const html = buildHtml(parsed.meta.deck_title ?? deck, queue);
+        const opened = await writeAndOpen(html, deck);
         for (const w of parsed.warnings) ctx.warn(w);
         ctx.status(
           `Opened ${queue.length} card(s) at ${opened.path} (via ${opened.opener}).`,
         );
         return {
-          deck: args.deck,
-          deck_title: parsed.meta.deck_title ?? args.deck,
+          deck,
+          deck_title: parsed.meta.deck_title ?? deck,
           total_due: queue.length,
           opened: true,
           path: opened.path,
@@ -389,10 +421,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     implementation: async (args, ctx) => {
       ctx.status(`Préparation de la session "${args.deck}"…`);
       try {
+        const r = await resolveDeckOrError(revisePath, eleve, args.deck);
+        if (!r.ok) return { error: r.error };
         const result = await openSession({
           revisePath,
           eleve,
-          deck: args.deck,
+          deck: r.deck,
           cap: sessionMaxCards,
           onProgress: (ev) => {
             if (ev.kind === "ready") {

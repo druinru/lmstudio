@@ -39,6 +39,43 @@ export function deckPaths(revisePath: string, eleve: string, deck: string): Deck
   };
 }
 
+export async function resolveDeckName(
+  revisePath: string,
+  eleve: string,
+  requested: string,
+): Promise<{ resolved: string | null; available: string[] }> {
+  const decksDir = path.join(revisePath, eleve, "decks");
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = await fs.readdir(decksDir, { withFileTypes: true });
+  } catch (e: unknown) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+      return { resolved: null, available: [] };
+    }
+    throw e;
+  }
+  const available = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+
+  // 1. Exact match.
+  if (available.includes(requested)) return { resolved: requested, available };
+
+  // 2. Hyphen/underscore swap.
+  const swapMinus = requested.replace(/_/g, "-");
+  if (available.includes(swapMinus)) return { resolved: swapMinus, available };
+  const swapUnder = requested.replace(/-/g, "_");
+  if (available.includes(swapUnder)) return { resolved: swapUnder, available };
+
+  // 3. Case-insensitive match (with swap).
+  const lower = requested.toLowerCase();
+  const lowerSwap = swapMinus.toLowerCase();
+  for (const d of available) {
+    const dl = d.toLowerCase();
+    if (dl === lower || dl === lowerSwap) return { resolved: d, available };
+  }
+
+  return { resolved: null, available };
+}
+
 export function eligibleCards(parsed: ParsedDeck): Card[] {
   // A card enters SRS unless validated is explicitly false.
   return parsed.cards.filter((c) => c.meta.validated !== false);
