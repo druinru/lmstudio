@@ -1,5 +1,5 @@
 {
-  "type": "plugin:tools-provider",
+  "type": "plugin",
   "runner": "node",
   "owner": "zexigh",
   "name": "revise",
