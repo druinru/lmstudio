@@ -19,6 +19,7 @@ Plugin LM Studio pour faire réviser un élève (3ᵉ → Licence) en autonomie 
 | `revise_grade` | Note la carte courante (1/3/4/5), retourne la suivante ou un récap. |
 | `revise_progress` | Statistiques d'un deck ou de tous les decks. |
 | `revise_abort_session` | Interrompt une session en cours sans noter la carte courante. |
+| `revise_open_html` | **Spike visuel** : génère un HTML auto-portant et l'ouvre dans le navigateur par défaut. **Ne persiste pas** les grades — sert à valider le rendu et le flip. |
 
 ## Configuration
 
@@ -164,6 +165,20 @@ Le modèle appelle `revise_progress` et te montre : nombre de cartes en SRS, due
 - **Le modèle révèle le verso direct.** La description du tool est explicite, mais certains modèles expérimentés-en-RP outrepassent la consigne. Re-prompter : « ne montre que le recto, attends ma réponse ».
 - **Une session bloquée** (le `session.json` est resté). Demander « abandonne la session sur le deck X » → le modèle appelle `revise_abort_session`.
 - **Édition manuelle du deck pendant une session** : tolérée si tu ne touches pas aux `id`. Si tu changes l'`id`, l'historique de cette carte dans `state.json` devient orphelin (préservé, pas supprimé).
+
+## Spike visuel via `revise_open_html`
+
+Pour évaluer rapidement le rendu d'une session sans engager le travail M2.5 (serveur HTTP + SPA full), demander :
+
+> Ouvre une session HTML sur les capitales européennes.
+
+Le modèle appelle `revise_open_html`, le plugin génère un fichier `revise-<deck>-<timestamp>.html` dans `os.tmpdir()` et l'ouvre dans le navigateur par défaut (`open` macOS / `xdg-open` Linux / `explorer` Windows).
+
+La page :
+- Affiche le recto seul, espace ou clic pour révéler le verso.
+- 4 boutons Again/Hard/Good/Easy (raccourcis 1/2/3/4) qui font un tally local.
+- Écran final avec récap.
+- **Aucune persistance** : les grades cliqués dans la page ne touchent pas à `state.json`. C'est un spike pour juger l'UX, pas un substitut à la session chat-based.
 
 ## Composer avec les autres plugins
 

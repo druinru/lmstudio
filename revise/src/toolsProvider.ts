@@ -7,10 +7,17 @@ import {
   clearSession,
   deckPaths,
   deckProgress,
+  dueCardIds,
+  eligibleCards,
+  findCard,
   gradeCurrent,
   listDecks,
   startSession,
 } from "./sessions";
+import { readCardsFile } from "./cardsFile";
+import { readState } from "./stateFile";
+import { todayISO } from "./srs";
+import { buildHtml, writeAndOpen, type HtmlCard } from "./htmlSession";
 import type { Quality } from "./types";
 
 function expandHome(p: string): string {
@@ -226,5 +233,87 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     },
   });
 
-  return [reviseListDecks, reviseStartSession, reviseGrade, reviseProgress, reviseAbort];
+  const reviseOpenHtml = tool({
+    name: "revise_open_html",
+    description: text`
+      **Visual spike — does NOT persist grades.** Build a self-contained
+      HTML page with the cards currently due on a deck, and open it in
+      the user's default browser. The student can flip cards, click
+      Again/Hard/Good/Easy, and see a tally at the end — but nothing is
+      written to \`state.json\`.
+
+      Use this to validate the visual UX of a session (typography, flip,
+      keyboard shortcuts) before committing to the full server-based
+      web app of M2.5.
+
+      For real persistent sessions that update SRS state, use
+      \`revise_start_session\` + \`revise_grade\` instead.
+
+      Cap: at most ${sessionMaxCards} cards.
+    `,
+    parameters: {
+      deck: z.string().min(1).describe("Deck name."),
+    },
+    implementation: async (args, ctx) => {
+      ctx.status(`Building HTML session for "${args.deck}"…`);
+      try {
+        const paths = deckPaths(revisePath, eleve, args.deck);
+        const parsed = await readCardsFile(paths.cardsPath);
+        const today = todayISO();
+        const state = await readState(
+          paths.statePath,
+          args.deck,
+          parsed.meta.deck_title ?? args.deck,
+          today,
+        );
+        const eligible = eligibleCards(parsed);
+        const ids = dueCardIds(eligible, state, today).slice(0, sessionMaxCards);
+        const queue: HtmlCard[] = [];
+        for (const id of ids) {
+          const c = findCard(parsed, id);
+          if (!c) continue;
+          queue.push({
+            id: c.meta.id,
+            recto: c.recto,
+            verso: c.verso,
+            tags: c.meta.tags ?? [],
+          });
+        }
+        if (queue.length === 0) {
+          ctx.status("Nothing due — no page generated.");
+          return {
+            deck: args.deck,
+            total_due: 0,
+            opened: false,
+            message: "Nothing is due on this deck today. No HTML page generated.",
+          };
+        }
+        const html = buildHtml(parsed.meta.deck_title ?? args.deck, queue);
+        const opened = await writeAndOpen(html, args.deck);
+        for (const w of parsed.warnings) ctx.warn(w);
+        ctx.status(
+          `Opened ${queue.length} card(s) at ${opened.path} (via ${opened.opener}).`,
+        );
+        return {
+          deck: args.deck,
+          deck_title: parsed.meta.deck_title ?? args.deck,
+          total_due: queue.length,
+          opened: true,
+          path: opened.path,
+          note: "Visual spike. Grades clicked in the page are NOT persisted to state.json.",
+        };
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
+    },
+  });
+
+  return [
+    reviseListDecks,
+    reviseStartSession,
+    reviseGrade,
+    reviseProgress,
+    reviseAbort,
+    reviseOpenHtml,
+  ];
 }
