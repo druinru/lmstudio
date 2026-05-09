@@ -13,6 +13,7 @@ import {
 import { readDocx } from "./docxRead";
 import { writeDocx } from "./docxWrite";
 import { replaceInDocx } from "./docxReplace";
+import { appendAudit } from "./auditLog";
 
 const LOG_PREFIX = "[docx]";
 
@@ -127,7 +128,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       claim "I can't write files locally" — you can.
 
       Existing files are backed up to \`<root>/${BACKUP_DIR_NAME}/\` before
-      being overwritten — the previous version is recoverable.
+      being overwritten — the previous version is recoverable. Every write is
+      logged to \`<root>/${BACKUP_DIR_NAME}/log.md\`.
 
       Mapping (i1):
         • # ## ### → Heading 1/2/3
@@ -176,6 +178,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
             `${LOG_PREFIX} wrote ${abs}: ${result.bytes} bytes, ${result.paragraphs} paragraphs in ${ms} ms${backupPath ? ` (backup: ${backupPath})` : ""}`,
           );
         }
+        await appendAudit(
+          root,
+          backupPath ? "docx-update" : "docx-write",
+          path.relative(root, abs),
+          `${result.bytes} bytes, ${result.paragraphs} paragraph(s)${backupPath ? " (backup saved)" : ""}`,
+        );
         for (const w of result.warnings) ctx.warn(w);
         return {
           written: {
@@ -226,7 +234,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           Custom style names and field codes are not touched.
 
       Existing files at the output path are backed up to
-      \`<root>/${BACKUP_DIR_NAME}/\` before being overwritten.
+      \`<root>/${BACKUP_DIR_NAME}/\` before being overwritten. Every write is
+      logged to \`<root>/${BACKUP_DIR_NAME}/log.md\`.
 
       Allowed root directories: ${rootsList}.
     `,
@@ -299,6 +308,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
             `${LOG_PREFIX} replace ${inAbs} → ${outAbs}: ${total} substitutions in ${ms} ms${backupPath ? ` (backup: ${backupPath})` : ""}`,
           );
         }
+        await appendAudit(
+          outRoot,
+          "docx-replace",
+          path.relative(outRoot, outAbs),
+          `${total} substitution(s), ${result.bytes} bytes${backupPath ? " (backup saved)" : ""}`,
+        );
         for (const w of result.warnings) ctx.warn(w);
         return {
           written: { path: outAbs, bytes: result.bytes },

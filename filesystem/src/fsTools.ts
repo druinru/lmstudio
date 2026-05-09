@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import { resolveSafe, BACKUP_DIR_NAME, isInsideBackupDir, PathError } from "./pathGuard";
+import { appendAudit } from "./auditLog";
 
 const SKIP_DIRS = new Set(["node_modules", "dist", "target", ".git", BACKUP_DIR_NAME]);
 
@@ -97,10 +98,19 @@ export async function writeFileImpl(
   await fs.mkdir(path.dirname(abs), { recursive: true });
   await fs.writeFile(abs, args.content, "utf-8");
 
+  const bytes = Buffer.byteLength(args.content, "utf-8");
+  const rel = path.relative(root, abs);
+  await appendAudit(
+    root,
+    exists ? "update" : "write",
+    rel,
+    `${bytes} bytes${backupPath ? " (backup saved)" : ""}`,
+  );
+
   return {
     written: true,
     path: abs,
-    bytes: Buffer.byteLength(args.content, "utf-8"),
+    bytes,
     backup_path: backupPath,
   };
 }

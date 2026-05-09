@@ -5,6 +5,7 @@ import { z } from "zod";
 import { configSchematics } from "./configSchematics";
 import { canonicalizeRoots, PathError } from "./pathGuard";
 import { grepImpl, readDirImpl, readFileImpl, writeFileImpl } from "./fsTools";
+import { readAuditTail } from "./auditLog";
 
 const DEFAULT_ROOT = path.join(os.homedir(), "Documents", "LMStudio");
 
@@ -81,7 +82,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       A single call is enough — pass \`path\` and \`content\` and the file is
       written immediately. Existing files are backed up to
       \`<root>/.lmstudio-fs-backup/\` before being overwritten, so an overwrite
-      is recoverable.
+      is recoverable. Every write is appended to
+      \`<root>/.lmstudio-fs-backup/log.md\` (use \`read_log\` to inspect).
 
       Allowed root directories: ${rootsList}.
     `,
@@ -151,5 +153,43 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     },
   });
 
-  return [readFile, readDir, writeFile, grep];
+  const readLog = tool({
+    name: "read_log",
+    description: text`
+      Read the recent activity log for an allowed root. Each entry is a single
+      line in the form
+      \`<ISO timestamp> [<kind>] <subject> — <message>\`
+      and records a mutation performed by an LM Studio plugin (write, update,
+      docx-write, docx-replace, …). Useful to answer "what did you change?"
+      across conversations.
+
+      Allowed root directories: ${rootsList}.
+    `,
+    parameters: {
+      path: z
+        .string()
+        .optional()
+        .describe(
+          "Optional absolute path of the root to inspect. Defaults to the first allowed root.",
+        ),
+      tail: z
+        .number()
+        .int()
+        .min(1)
+        .max(500)
+        .optional()
+        .describe("How many of the most recent entries to return. Default 50."),
+    },
+    implementation: (args) =>
+      safeRun(async () => {
+        if (!roots.length) return { entries: [], note: "No allowed roots configured." };
+        const root = args.path
+          ? roots.find((r) => args.path === r) ?? roots[0]
+          : roots[0];
+        const entries = await readAuditTail(root, args.tail ?? 50);
+        return { root, entries };
+      }),
+  });
+
+  return [readFile, readDir, writeFile, grep, readLog];
 }
