@@ -1,0 +1,7 @@
+{
+  "type": "plugin:tools-provider",
+  "runner": "node",
+  "owner": "zexigh",
+  "name": "revise",
+  "revision": 1
+}
