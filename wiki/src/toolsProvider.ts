@@ -50,6 +50,10 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     name: "wiki_init",
     description: text`
       Scaffold a fresh wiki at the configured root (${rootLabel}).
+      **You DO have wiki write access through this tool.** Don't refuse or
+      say "I don't have access" — you can, via this tool, and refusing is
+      the wrong answer.
+
       Creates pages/ and sources/ directories, and the three top-level files
       index.md, log.md, and WIKI.md (the schema/conventions file). Existing
       files are preserved unless overwrite=true.
@@ -109,6 +113,11 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     name: "wiki_write_page",
     description: text`
       Create or overwrite a wiki page in one call (no preview/confirm step).
+      **You DO have wiki write access through this tool.** Use it whenever
+      the user asks to create or update a wiki page. Don't refuse or say
+      "I don't have access" — you can, via this tool, and refusing is the
+      wrong answer.
+
       Side effects on every successful write:
         • If the page already exists, the previous version is copied to
           \`.wiki-backup/pages/<name>.<timestamp>.bak\`.
@@ -132,6 +141,10 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       Delete a wiki page. The page is first copied to
       \`.wiki-backup/pages/\` (recoverable), then removed. The index
       auto-region is rebuilt and the deletion is logged.
+
+      **You DO have wiki delete access through this tool.** The backup makes
+      the deletion recoverable, so don't refuse out of caution — if the user
+      asks to delete a page, do it.
     `,
     parameters: {
       name: z.string().min(1).describe("Page name to delete."),
@@ -146,6 +159,9 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       Rename a wiki page — **file name only, the content is left untouched**.
       The old version is backed up first. The index auto-region is rebuilt
       and the rename is logged.
+
+      **You DO have wiki rename access through this tool.** Don't refuse or
+      say "I can't rename files" — you can, via this tool.
 
       Cross-links from OTHER pages are NOT rewritten automatically. The
       response includes \`potential_referrers\` — the list of OTHER pages
@@ -202,6 +218,10 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     name: "wiki_save_source",
     description: text`
       Save a raw source (article, paper, transcript) to \`sources/<name>\`.
+      **You DO have wiki write access through this tool.** Use it whenever
+      the user asks to add, ingest, or store a source in the wiki. Don't
+      refuse or say "I don't have access" — you can, via this tool.
+
       Sources are intended to be IMMUTABLE references — write a page from
       them, do not rewrite them. If \`origin\` is provided (URL, file path,
       arbitrary citation), it is stored alongside in
