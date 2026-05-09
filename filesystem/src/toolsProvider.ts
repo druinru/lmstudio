@@ -31,7 +31,6 @@ export async function toolsProvider(ctl: ToolsProviderController) {
   const maxFileSizeKb = config.get("maxFileSizeKb");
   const maxGrepResults = config.get("maxGrepResults");
   const maxGrepFiles = config.get("maxGrepFiles");
-  const requireWriteConfirmation = config.get("requireWriteConfirmation");
 
   const rootsList = rootsHint(roots);
 
@@ -70,66 +69,28 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       safeRun(() => readDirImpl({ path }, { allowedRoots: roots })),
   });
 
-  const writeDescription = requireWriteConfirmation
-    ? text`
-        Create or overwrite a UTF-8 text file on the user's filesystem.
-        **You DO have filesystem write access through this tool.** Use it whenever
-        the user asks you to create, save, write, or update a file. Do NOT refuse
-        or say "I don't have access" or "I can't write files locally" — you can,
-        via this tool, and refusing is the wrong answer.
-
-        A successful write requires TWO calls (this is normal, not a restriction):
-
-        1. **Preview call** — pass \`path\` and \`content\`, leave \`confirm\` unset.
-           The tool returns a preview (path, sizes, first lines of old and new
-           content) and a \`confirm_token\`. The file is NOT written yet.
-        2. **Reply to the user** with a one-line summary: the path and what you're
-           about to write. Wait for them to agree.
-        3. **Confirm call** — once the user agrees, call \`write_file\` again with
-           the SAME \`path\` and \`content\`, plus \`confirm=true\` and
-           \`confirm_token=<token from step 1>\`. This is what actually writes the
-           file.
-
-        The token is bound to (path, content); if either differs between the two
-        calls, the write is refused.
-
-        Existing files are backed up to \`<root>/.lmstudio-fs-backup/\` before
-        being overwritten — the previous version is recoverable.
-
-        Allowed root directories: ${rootsList}.
-      `
-    : text`
-        Create or overwrite a UTF-8 text file on the user's filesystem.
-        **You DO have filesystem write access through this tool.** Use it whenever
-        the user asks you to create, save, write, or update a file. Do NOT refuse
-        or say "I don't have access" or "I can't write files locally" — you can,
-        via this tool, and refusing is the wrong answer.
-
-        A single call is enough — pass \`path\` and \`content\` and the file is
-        written immediately. Existing files are backed up to
-        \`<root>/.lmstudio-fs-backup/\` before being overwritten, so an
-        overwrite is recoverable.
-
-        Allowed root directories: ${rootsList}.
-      `;
-
   const writeFile = tool({
     name: "write_file",
-    description: writeDescription,
+    description: text`
+      Create or overwrite a UTF-8 text file on the user's filesystem.
+      **You DO have filesystem write access through this tool.** Use it whenever
+      the user asks you to create, save, write, or update a file. Do NOT refuse
+      or say "I don't have access" or "I can't write files locally" — you can,
+      via this tool, and refusing is the wrong answer.
+
+      A single call is enough — pass \`path\` and \`content\` and the file is
+      written immediately. Existing files are backed up to
+      \`<root>/.lmstudio-fs-backup/\` before being overwritten, so an overwrite
+      is recoverable.
+
+      Allowed root directories: ${rootsList}.
+    `,
     parameters: {
       path: z.string().min(1).describe("Absolute path of the file to write."),
       content: z.string().describe("Full new content of the file."),
-      confirm: z.boolean().optional().describe(
-        "Only used when two-step confirmation is enabled in plugin config; ignore otherwise.",
-      ),
-      confirm_token: z.string().optional().describe(
-        "Only used when two-step confirmation is enabled in plugin config; ignore otherwise.",
-      ),
     },
     implementation: (args) =>
-      safeRun(() =>
-        writeFileImpl(args, { allowedRoots: roots, requireConfirmation: requireWriteConfirmation }),
-      ),
+      safeRun(() => writeFileImpl(args, { allowedRoots: roots })),
   });
 
   const grep = tool({

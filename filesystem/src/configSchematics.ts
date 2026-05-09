@@ -46,15 +46,6 @@ export const configSchematics = createConfigSchematics()
     200,
   )
   .field(
-    "requireWriteConfirmation",
-    "boolean",
-    {
-      displayName: "Require two-step write confirmation",
-      hint: "When ON, write_file needs a preview call followed by a confirm call (the model must show the user what's about to be written). When OFF (default), write_file writes immediately — the previous file content is still backed up to .lmstudio-fs-backup/ so overwrites are recoverable.",
-    },
-    false,
-  )
-  .field(
     "maxGrepFiles",
     "numeric",
     {
