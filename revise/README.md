@@ -19,7 +19,8 @@ Plugin LM Studio pour faire réviser un élève (3ᵉ → Licence) en autonomie 
 | `revise_grade` | Note la carte courante (1/3/4/5), retourne la suivante ou un récap. |
 | `revise_progress` | Statistiques d'un deck ou de tous les decks. |
 | `revise_abort_session` | Interrompt une session en cours sans noter la carte courante. |
-| `revise_open_html` | **Spike visuel** : génère un HTML auto-portant et l'ouvre dans le navigateur par défaut. **Ne persiste pas** les grades — sert à valider le rendu et le flip. |
+| `revise_open_html` | Spike visuel auto-portant. **Ne persiste pas** les grades — utilitaire de prévisualisation. |
+| `revise_open_session` | **Mode principal** : lance un serveur HTTP local + navigateur, l'élève clique les cartes, **chaque grade est appliqué à state.json** en direct. Bloque jusqu'à fin de session ou abort. |
 
 ## Configuration
 
@@ -165,6 +166,20 @@ Le modèle appelle `revise_progress` et te montre : nombre de cartes en SRS, due
 - **Le modèle révèle le verso direct.** La description du tool est explicite, mais certains modèles expérimentés-en-RP outrepassent la consigne. Re-prompter : « ne montre que le recto, attends ma réponse ».
 - **Une session bloquée** (le `session.json` est resté). Demander « abandonne la session sur le deck X » → le modèle appelle `revise_abort_session`.
 - **Édition manuelle du deck pendant une session** : tolérée si tu ne touches pas aux `id`. Si tu changes l'`id`, l'historique de cette carte dans `state.json` devient orphelin (préservé, pas supprimé).
+
+## Session visuelle via `revise_open_session` (mode principal)
+
+Pour le test final FL7 ce sera le chemin par défaut. Le plugin lance un serveur HTTP local éphémère (`http.createServer().listen(0, '127.0.0.1')`), ouvre le navigateur sur cette URL, sert une SPA HTML qui présente les cartes une à une. Chaque clic Encore/Difficile/Bien/Facile envoie un POST au plugin qui applique SM-2 et met à jour `state.json`.
+
+Demande au modèle :
+
+> Ouvre la session de révision sur les capitales européennes.
+
+Le modèle appelle `revise_open_session(deck="capitales-europeennes")`, le navigateur s'ouvre, et le tool **bloque** jusqu'à ce que l'élève termine. Pendant que l'élève clique, le `ctx.status` côté LM Studio défile en temps réel : « Carte 3/12 · Bien · revue dans 6 j. »
+
+À la fin (queue épuisée, clic Arrêter, fermeture d'onglet, ou timeout 30 min), le tool retourne un récap structuré (`status`, `tally`, `graded[]`, `summary`) que le LLM peut commenter.
+
+Architectural note : c'est le pattern validé par le plugin frère `ask-user`. Le plugin Node persiste pendant l'attente, le serveur n'écoute que sur `127.0.0.1` (jamais exposé), un nouveau port libre est sélectionné à chaque session.
 
 ## Spike visuel via `revise_open_html`
 

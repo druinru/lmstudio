@@ -18,6 +18,7 @@ import { readCardsFile } from "./cardsFile";
 import { readState } from "./stateFile";
 import { todayISO } from "./srs";
 import { buildHtml, writeAndOpen, type HtmlCard } from "./htmlSession";
+import { openSession } from "./sessionServer";
 import type { Quality } from "./types";
 
 function expandHome(p: string): string {
@@ -354,6 +355,77 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     },
   });
 
+  const reviseOpenSession = tool({
+    name: "revise_open_session",
+    description: text`
+      Ouvre une session de révision **interactive dans le navigateur** :
+      le plugin lance un serveur HTTP local, ouvre une page web où
+      l'élève voit les cartes une à une et clique Encore/Difficile/Bien/
+      Facile (ou utilise les touches 1-4 / espace pour flip). **Chaque
+      grade est appliqué directement à state.json** côté plugin.
+
+      C'est le mode d'usage **principal** de revise. Préfère-le à
+      \`revise_start_session\` (chat-based) sauf si l'utilisateur demande
+      explicitement une session par chat.
+
+      L'appel BLOQUE jusqu'à ce que l'élève ait terminé (queue épuisée),
+      cliqué sur Arrêter, fermé l'onglet, ou jusqu'au timeout (30 min
+      par défaut). Tu reçois ensuite un récap structuré :
+
+        \`status\` : "complete" | "aborted" | "timeout"
+        \`tally\`  : { again, hard, good, easy }
+        \`graded\` : la liste des cartes notées avec leur nouvel intervalle
+        \`summary\`: une phrase pré-formatée que tu peux citer telle quelle.
+
+      **Quand tu reçois la réponse, cite \`summary\` directement et passe
+      à l'analyse**. Ne demande PAS à l'élève "tu veux continuer ?" — la
+      session est terminée, le navigateur est fermé.
+
+      Cap : ${sessionMaxCards} cartes maximum.
+    `,
+    parameters: {
+      deck: z.string().min(1).describe("Deck name (folder under decks/)."),
+    },
+    implementation: async (args, ctx) => {
+      ctx.status(`Préparation de la session "${args.deck}"…`);
+      try {
+        const result = await openSession({
+          revisePath,
+          eleve,
+          deck: args.deck,
+          cap: sessionMaxCards,
+          onProgress: (ev) => {
+            if (ev.kind === "ready") {
+              ctx.status(`Navigateur ouvert · ${ev.queue_size} carte(s) en attente.`);
+            } else if (ev.kind === "flipped") {
+              ctx.status(`Carte ${ev.position}/${ev.total} retournée…`);
+            } else if (ev.kind === "graded") {
+              const label =
+                ev.quality === 1
+                  ? "Encore"
+                  : ev.quality === 3
+                    ? "Difficile"
+                    : ev.quality === 4
+                      ? "Bien"
+                      : "Facile";
+              ctx.status(`Carte ${ev.position}/${ev.total} · ${label} · revue dans ${ev.new_interval} j.`);
+            } else if (ev.kind === "complete") {
+              const t = ev.tally;
+              ctx.status(
+                `Session terminée — ${ev.total} cartes : ${t.good} bien · ${t.hard} difficiles · ${t.again} à revoir · ${t.easy} faciles.`,
+              );
+            } else if (ev.kind === "aborted") {
+              ctx.status(`Session interrompue (${ev.graded_count}/${ev.total} cartes notées).`);
+            }
+          },
+        });
+        return result;
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
+    },
+  });
+
   return [
     reviseListDecks,
     reviseStartSession,
@@ -361,5 +433,6 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     reviseProgress,
     reviseAbort,
     reviseOpenHtml,
+    reviseOpenSession,
   ];
 }
