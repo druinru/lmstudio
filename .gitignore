@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build artifacts
+dist/
+.lmstudio/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor / local tooling
+.vscode/
+.idea/
+
+# Local IDE/agent settings (any nested settings.local.json)
+**/settings.local.json
+
+# Env files
+.env
+.env.*
+!.env.example
