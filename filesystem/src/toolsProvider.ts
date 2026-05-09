@@ -89,8 +89,20 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       path: z.string().min(1).describe("Absolute path of the file to write."),
       content: z.string().describe("Full new content of the file."),
     },
-    implementation: (args) =>
-      safeRun(() => writeFileImpl(args, { allowedRoots: roots })),
+    implementation: async (args, ctx) => {
+      const t0 = Date.now();
+      const bytes = Buffer.byteLength(args.content, "utf-8");
+      ctx.status(`Writing ${bytes} bytes to ${args.path}…`);
+      const result = await safeRun(() => writeFileImpl(args, { allowedRoots: roots }));
+      if ("error" in result) {
+        ctx.status(`Write failed (${Date.now() - t0} ms).`);
+      } else {
+        ctx.status(
+          `Wrote ${result.bytes} bytes${result.backup_path ? " (backup saved)" : ""} in ${Date.now() - t0} ms.`,
+        );
+      }
+      return result;
+    },
   });
 
   const grep = tool({
@@ -114,14 +126,29 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         "Override the default match cap (capped by the plugin config).",
       ),
     },
-    implementation: (args) =>
-      safeRun(() =>
+    implementation: async (args, ctx) => {
+      const t0 = Date.now();
+      ctx.status(
+        `Searching for /${args.pattern}/${args.ignore_case ? "i" : ""}${args.path ? ` under ${args.path}` : ""}…`,
+      );
+      const result = await safeRun(() =>
         grepImpl(args, {
           allowedRoots: roots,
           maxGrepResults,
           maxGrepFiles,
         }),
-      ),
+      );
+      if ("error" in result) {
+        ctx.status(`Search failed (${Date.now() - t0} ms).`);
+      } else {
+        const matches = (result as { matches?: unknown[] }).matches?.length ?? 0;
+        const filesScanned = (result as { files_scanned?: number }).files_scanned ?? 0;
+        ctx.status(
+          `Done — ${matches} match(es) across ${filesScanned} file(s) in ${Date.now() - t0} ms.`,
+        );
+      }
+      return result;
+    },
   });
 
   return [readFile, readDir, writeFile, grep];

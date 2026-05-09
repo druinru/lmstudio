@@ -83,7 +83,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         "Prepend a YAML frontmatter with title/author/modified from the .docx core properties. Default false.",
       ),
     },
-    implementation: async (args) => {
+    implementation: async (args, ctx) => {
       try {
         const { abs } = await resolveSafe(args.path, roots);
         if (path.extname(abs).toLowerCase() !== ".docx") {
@@ -98,15 +98,16 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           };
         }
 
+        ctx.status(`Reading ${path.basename(abs)} (${sizeMb.toFixed(1)} MB)…`);
         const t0 = Date.now();
         const result = await readDocx(abs, {
           preserveStyles: args.preserve_styles ?? true,
           includeMetadata: args.include_metadata ?? false,
         });
+        const ms = Date.now() - t0;
+        ctx.status(`Done — ${result.source_chars} chars in ${ms} ms.`);
         if (verboseLogging) {
-          console.log(
-            `${LOG_PREFIX} read ${abs}: ${result.source_chars} chars in ${Date.now() - t0} ms`,
-          );
+          console.log(`${LOG_PREFIX} read ${abs}: ${result.source_chars} chars in ${ms} ms`);
         }
         return result;
       } catch (e) {
@@ -144,7 +145,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       markdown: z.string().min(1).describe("Markdown content to convert."),
       title: z.string().optional().describe("Document title set in .docx properties."),
     },
-    implementation: async (args) => {
+    implementation: async (args, ctx) => {
       try {
         const { abs, root } = await resolveSafe(args.path, roots);
         if (path.extname(abs).toLowerCase() !== ".docx") {
@@ -154,6 +155,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           return { error: `Refusing to write inside the backup directory (${BACKUP_DIR_NAME}).` };
         }
 
+        ctx.status(`Converting markdown to ${path.basename(abs)}…`);
         const backupPath = await backupIfExists(abs, root);
         await fs.mkdir(path.dirname(abs), { recursive: true });
 
@@ -165,11 +167,16 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           preserveListStyles,
           title: args.title,
         });
+        const ms = Date.now() - t0;
+        ctx.status(
+          `Wrote ${result.bytes} bytes, ${result.paragraphs} paragraph(s)${backupPath ? " (backup saved)" : ""} in ${ms} ms.`,
+        );
         if (verboseLogging) {
           console.log(
-            `${LOG_PREFIX} wrote ${abs}: ${result.bytes} bytes, ${result.paragraphs} paragraphs in ${Date.now() - t0} ms${backupPath ? ` (backup: ${backupPath})` : ""}`,
+            `${LOG_PREFIX} wrote ${abs}: ${result.bytes} bytes, ${result.paragraphs} paragraphs in ${ms} ms${backupPath ? ` (backup: ${backupPath})` : ""}`,
           );
         }
+        for (const w of result.warnings) ctx.warn(w);
         return {
           written: {
             path: abs,
@@ -245,7 +252,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         .optional()
         .describe("Match case-sensitively. Default true."),
     },
-    implementation: async (args) => {
+    implementation: async (args, ctx) => {
       try {
         const { abs: inAbs } = await resolveSafe(args.path, roots);
         if (path.extname(inAbs).toLowerCase() !== ".docx") {
@@ -269,6 +276,9 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           return { error: `Refusing to write inside the backup directory (${BACKUP_DIR_NAME}).` };
         }
 
+        ctx.status(
+          `Replacing ${args.replacements.length} pattern(s) in ${path.basename(inAbs)}…`,
+        );
         const backupPath = await backupIfExists(outAbs, outRoot);
         await fs.mkdir(path.dirname(outAbs), { recursive: true });
 
@@ -279,12 +289,17 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           args.replacements,
           { caseSensitive: args.case_sensitive ?? true },
         );
+        const ms = Date.now() - t0;
+        const total = result.replacements.reduce((s, r) => s + r.count, 0);
+        ctx.status(
+          `Done — ${total} substitution(s)${backupPath ? " (backup saved)" : ""} in ${ms} ms.`,
+        );
         if (verboseLogging) {
-          const total = result.replacements.reduce((s, r) => s + r.count, 0);
           console.log(
-            `${LOG_PREFIX} replace ${inAbs} → ${outAbs}: ${total} substitutions in ${Date.now() - t0} ms${backupPath ? ` (backup: ${backupPath})` : ""}`,
+            `${LOG_PREFIX} replace ${inAbs} → ${outAbs}: ${total} substitutions in ${ms} ms${backupPath ? ` (backup: ${backupPath})` : ""}`,
           );
         }
+        for (const w of result.warnings) ctx.warn(w);
         return {
           written: { path: outAbs, bytes: result.bytes },
           replacements: result.replacements,

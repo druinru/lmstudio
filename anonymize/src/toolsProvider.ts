@@ -47,12 +47,18 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         "Include the pseudonym → original value mapping in the response. Default true.",
       ),
     },
-    implementation: (args) => {
+    implementation: (args, ctx) => {
+      const t0 = Date.now();
+      ctx.status(`Anonymizing ${args.text.length} chars…`);
       const result = anonymize(args.text, {
         names: args.names,
         customTerms: args.custom_terms,
         configCustomTerms,
       });
+      const totalRedactions = Object.values(result.counts).reduce((s, n) => s + n, 0);
+      ctx.status(
+        `Done — ${totalRedactions} item(s) redacted in ${Date.now() - t0} ms.`,
+      );
       return {
         anonymized: result.anonymized,
         counts: result.counts,
