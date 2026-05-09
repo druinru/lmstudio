@@ -56,24 +56,67 @@ export async function toolsProvider(ctl: ToolsProviderController) {
   const reviseStartSession = tool({
     name: "revise_start_session",
     description: text`
-      Start a review session on a deck. Returns the first card to review
-      (with BOTH \`recto\` and \`verso\`) plus position info.
+      Démarre une session de révision sur un deck. Retourne la première
+      carte (\`current.recto\` ET \`current.verso\`). **Tu ne montres que
+      \`recto\` au début**, jamais le verso à l'étape 1.
 
-      **Protocol — you MUST follow this:**
-      1. Show ONLY the \`recto\` to the student. Do NOT reveal \`verso\` yet.
-      2. Wait for the student to think (or say "I don't know" / "show me").
-      3. Reveal the \`verso\`. Ask: "Was that easy, hard, again?"
-      4. Map the student's answer to a quality:
-         • "again" / "no" / "raté" / "j'ai pas su" → q=1
-         • "hard" / "difficile" / "j'ai galéré" → q=3
-         • "good" / "OK" / "bien" → q=4
-         • "easy" / "facile" / "trop simple" → q=5
-      5. Call \`revise_grade\` with the same \`deck\`, the \`card_id\` from
-         this response, and the chosen quality. The next card comes back
-         in the response of \`revise_grade\` — keep going until the response
-         says \`kind: "complete"\`.
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      PROTOCOLE STRICT — applique-le pour CHAQUE carte sans exception
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-      Cap: at most ${sessionMaxCards} cards per session (configurable).
+      ÉTAPE 1 — Montre le recto.
+        Affiche \`current.recto\` tel quel. Une seule question simple :
+        "Quelle est ta réponse ?". Pas de menu d'options ("dis ta
+        réponse, ou montre, ou passe"), pas d'emoji, pas de bullets
+        décoratifs. Une question, une ligne.
+
+      ÉTAPE 2 — Reçois la réponse de l'élève.
+        L'élève va dire une de ces choses :
+          (a) une réponse correcte (correspond au verso)
+          (b) une réponse fausse (ne correspond pas au verso)
+          (c) "je ne sais pas" / "aucune idée" / "je passe"
+          (d) une auto-évaluation explicite : "facile" / "difficile" /
+              "encore" / "je veux revoir"
+
+      ÉTAPE 3 — Révèle le verso ET appelle \`revise_grade\` IMMÉDIATEMENT
+                dans le MÊME tour. Pas deux tours. UN seul tour qui
+                affiche le verso + appelle le tool.
+
+        Affiche \`current.verso\` tel quel — c'est la vérité factuelle.
+        **Ne brode pas, ne paraphrase pas, ne corrige pas la réponse
+        fausse de l'élève en inventant des faits.** Le verso est la
+        seule source de vérité ; si l'élève a dit "Barcelone" pour la
+        capitale du Portugal, tu n'écris PAS "Barcelone est une grande
+        ville du Portugal" (faux), tu écris simplement "La bonne
+        réponse est Lisbonne" puis tu appelles \`revise_grade\`.
+
+        Mapping de la qualité (sans demander à l'élève) :
+          (a) bonne réponse  → quality = 4
+          (b) réponse fausse → quality = 1
+          (c) "je ne sais pas" / silence → quality = 1
+          (d) "facile" → 5 ; "difficile" → 3 ; "encore"/"à revoir" → 1
+              ; "bien" → 4
+
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      INTERDITS — comportements à NE PAS reproduire :
+      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+      ✗ Demander à l'élève de choisir entre Facile/Difficile/À revoir
+        après qu'il a donné une réponse FAUSSE. La réponse était
+        fausse, c'est quality=1, fin.
+      ✗ Proposer "continue sans changer la note" ou "passer cette carte".
+        Chaque carte EST notée, il n'y a pas d'échappatoire.
+      ✗ Choisir quality=5 parce que l'élève "a répondu rapidement". Tu
+        n'as pas de mesure de temps. quality=4 par défaut sur bonne
+        réponse, quality=5 SEULEMENT si l'élève dit "facile" ou "trop
+        simple" explicitement.
+      ✗ Décorer avec emoji (😊, 👉…), bullets multiples, ou options
+        redondantes. Sois sec et fonctionnel.
+      ✗ Reformuler la mauvaise réponse de l'élève comme un fait
+        ("Barcelone est une grande ville du Portugal"). Tu cites le
+        verso, point.
+
+      Cap : ${sessionMaxCards} cartes maximum par session.
     `,
     parameters: {
       deck: z.string().min(1).describe("Deck name (the folder name under decks/)."),
@@ -114,24 +157,27 @@ export async function toolsProvider(ctl: ToolsProviderController) {
   const reviseGrade = tool({
     name: "revise_grade",
     description: text`
-      Submit a quality grade for the card just reviewed and get the NEXT
-      card in the session — or a session summary if no more cards remain.
+      Soumet une note pour la carte courante et reçoit la suivante (ou
+      un récap si la session est terminée). Le \`card_id\` DOIT être
+      celui que tu viens de montrer (renvoyé par
+      \`revise_start_session\` ou par le précédent \`revise_grade\`).
 
-      Quality:
-        • 1 = Again — the student didn't know.
-        • 3 = Hard — knew but with effort.
-        • 4 = Good — knew without trouble.
-        • 5 = Easy — trivial.
+      Quality :
+        1 = Encore   — réponse fausse, "je ne sais pas", ou silence.
+        3 = Difficile — l'élève dit "dur" ou hésite sérieusement.
+        4 = Bien     — bonne réponse (par défaut).
+        5 = Facile   — l'élève dit "trop facile" ou "trivial".
 
-      The \`card_id\` MUST be the one you just showed. The plugin updates
-      \`state.json\` on disk (SM-2 algorithm), then either returns the next
-      card or a session summary.
-
-      Response shape:
-        • \`kind: "next"\` — keep going. Show the new \`next\` card following
-          the same protocol (recto first, then verso, then ask for quality).
-        • \`kind: "complete"\` — session is over. Tell the student the tally
-          (e.g. "12 cards reviewed: 8 good, 2 hard, 1 again, 1 easy").
+      Forme de la réponse :
+        • \`kind: "next"\` — tu reprends le PROTOCOLE STRICT pour
+          \`next.card_id\` (recto seul, attendre, révéler+grader dans le
+          même tour). Continue jusqu'à \`kind: "complete"\`. **Ne
+          demande JAMAIS "veux-tu continuer ?"** entre deux cartes — la
+          session continue automatiquement.
+        • \`kind: "complete"\` — session terminée. Annonce le récap
+          \`tally\` de manière concise et factuelle, sans emoji.
+          Exemple : "Session terminée. 12 cartes : 9 bien, 2 difficiles,
+          1 à revoir."
     `,
     parameters: {
       deck: z.string().min(1).describe("Deck name (same as in revise_start_session)."),
