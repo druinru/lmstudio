@@ -529,6 +529,10 @@ function buildPage(deckTitle: string, cards: ServerCard[], hasVerifier: boolean)
   .verdict-answer { color: var(--muted); }
   .verdict-answer b { color: var(--ink); }
   .verdict-explain { color: #444; font-size: 14px; line-height: 1.4; }
+  .grade-prompt { width: 100%; max-width: 720px; margin-top: 20px; margin-bottom: -8px;
+    padding: 14px 16px; background: #fcfaf3; border: 1px solid var(--line); border-radius: 8px;
+    font-size: 14px; color: #444; line-height: 1.5; }
+  .grade-prompt strong { color: var(--ink); }
   .verifying { width: 100%; max-width: 720px; margin-top: 20px; padding: 14px 16px;
     background: white; border: 1px solid var(--line); border-radius: 8px;
     display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--muted); }
@@ -804,6 +808,20 @@ function render() {
         app.appendChild(dbg);
       }
     }
+    // Pedagogical prompt above the grade buttons. The wording adapts to
+    // whether the LLM gave a verdict or the student skipped to the verso.
+    const promptEl = el("div", { class: "grade-prompt" });
+    if (verdict && verdict.verdict !== "unknown") {
+      promptEl.appendChild(document.createTextNode("L'IA a donné son verdict ci-dessus. À toi maintenant : note la "));
+      promptEl.appendChild(el("strong", null, "difficulté que tu as ressentie"));
+      promptEl.appendChild(document.createTextNode(" pour rappeler cette carte. Ce ressenti calibre la répétition espacée — il détermine quand la carte reviendra."));
+    } else {
+      promptEl.appendChild(document.createTextNode("Compare mentalement ta réponse au verso, puis "));
+      promptEl.appendChild(el("strong", null, "auto-évalue"));
+      promptEl.appendChild(document.createTextNode(" la difficulté ressentie pour rappeler cette carte. Ce ressenti calibre la répétition espacée — il détermine quand la carte reviendra."));
+    }
+    app.appendChild(promptEl);
+
     const suggested = verdict ? verdict.suggested_quality : 1;
     const mkBtn = (cls, q, label) =>
       el("button", {
