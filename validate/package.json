@@ -1,0 +1,16 @@
+{
+  "name": "lms-plugin-validate",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "lms dev",
+    "push": "lms push"
+  },
+  "dependencies": {
+    "@lmstudio/sdk": "^1.5.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.8"
+  }
+}
