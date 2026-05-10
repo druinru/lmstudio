@@ -43,7 +43,10 @@ export type Tally = { again: number; hard: number; good: number; easy: number };
 
 export type SessionResult = {
   status: "complete" | "aborted" | "timeout";
-  summary: string;
+  /** Plain-text recap the model should quote verbatim to the student. */
+  report: string;
+  /** Meta-instruction for the model. Do NOT show this to the student. */
+  directive: string;
   deck: string;
   deck_title: string;
   total: number;
@@ -102,7 +105,7 @@ function bumpTally(t: Tally, q: Quality): void {
   else if (q === 5) t.easy += 1;
 }
 
-function buildSummary(
+function buildReport(
   status: SessionResult["status"],
   deckTitle: string,
   graded: number,
@@ -111,19 +114,30 @@ function buildSummary(
 ): string {
   const head =
     status === "complete"
-      ? "**La session de révision est TERMINÉE (le navigateur s'est fermé, ne demande pas à l'élève de cliquer ou de continuer) :**"
+      ? `Session terminée sur "${deckTitle}".`
       : status === "aborted"
-        ? "**La session de révision a été INTERROMPUE par l'élève (il a fermé le navigateur ou cliqué sur Stop) :**"
-        : "**La session de révision a EXPIRÉ (timeout — l'élève n'a pas terminé) :**";
+        ? `Session interrompue sur "${deckTitle}" avant la fin.`
+        : `Session expirée sur "${deckTitle}" (temps limite atteint).`;
   return [
     head,
-    "",
-    `Deck : ${deckTitle}`,
-    `Cartes vues : ${graded} / ${total}`,
-    `Notes : ${tally.good} bien · ${tally.hard} difficiles · ${tally.again} à revoir · ${tally.easy} faciles`,
-    "",
-    "Tu peux maintenant analyser ces résultats avec revise_progress, ou simplement annoncer le récap à l'élève.",
-  ].join("\n");
+    `Cartes vues : ${graded} / ${total}.`,
+    `Notes : ${tally.good} bien · ${tally.hard} difficiles · ${tally.again} à revoir · ${tally.easy} faciles.`,
+  ].join(" ");
+}
+
+function buildDirective(status: SessionResult["status"]): string {
+  const closed =
+    status === "complete"
+      ? "La session est TERMINÉE."
+      : status === "aborted"
+        ? "L'élève a INTERROMPU la session lui-même (clic Stop ou fermeture d'onglet)."
+        : "La session a EXPIRÉ (timeout).";
+  return [
+    closed,
+    "Le navigateur est fermé, le plugin a déjà tout enregistré dans state.json.",
+    "Cite le champ `report` au mot pour mot pour annoncer le récap à l'élève, puis arrête-toi là — ne demande PAS à l'élève de cliquer, de continuer, ou de revenir au navigateur.",
+    "Tu peux ensuite proposer revise_progress si l'élève veut une analyse, sans relancer une nouvelle session sauf demande explicite.",
+  ].join(" ");
 }
 
 export async function openSession(opts: OpenSessionOptions): Promise<SessionResult> {
@@ -158,7 +172,9 @@ export async function openSession(opts: OpenSessionOptions): Promise<SessionResu
   if (total === 0) {
     return {
       status: "complete",
-      summary: buildSummary("complete", deckTitle, 0, 0, tally),
+      report: `Aucune carte à réviser sur "${deckTitle}" aujourd'hui.`,
+      directive:
+        "Le deck n'a aucune carte due. Ne lance pas de session, suggère à l'élève de revenir plus tard ou d'aller sur un autre deck.",
       deck: opts.deck,
       deck_title: deckTitle,
       total: 0,
@@ -184,7 +200,8 @@ export async function openSession(opts: OpenSessionOptions): Promise<SessionResu
     const finish = (status: SessionResult["status"]): void => {
       const result: SessionResult = {
         status,
-        summary: buildSummary(status, deckTitle, graded.length, total, tally),
+        report: buildReport(status, deckTitle, graded.length, total, tally),
+        directive: buildDirective(status),
         deck: opts.deck,
         deck_title: deckTitle,
         total,

@@ -500,16 +500,21 @@ export async function toolsProvider(ctl: ToolsProviderController) {
 
       L'appel BLOQUE jusqu'à ce que l'élève ait terminé (queue épuisée),
       cliqué sur Arrêter, fermé l'onglet, ou jusqu'au timeout (30 min
-      par défaut). Tu reçois ensuite un récap structuré :
+      par défaut). Tu reçois ensuite un objet structuré :
 
-        \`status\` : "complete" | "aborted" | "timeout"
-        \`tally\`  : { again, hard, good, easy }
-        \`graded\` : la liste des cartes notées avec leur nouvel intervalle
-        \`summary\`: une phrase pré-formatée que tu peux citer telle quelle.
+        \`status\`   : "complete" | "aborted" | "timeout"
+        \`tally\`    : { again, hard, good, easy }
+        \`graded\`   : la liste des cartes notées avec leur nouvel intervalle
+        \`report\`   : le récap **destiné à l'élève** — cite-le verbatim.
+        \`directive\`: consigne **pour toi** — applique-la mais ne la cite PAS.
 
-      **Quand tu reçois la réponse, cite \`summary\` directement et passe
-      à l'analyse**. Ne demande PAS à l'élève "tu veux continuer ?" — la
-      session est terminée, le navigateur est fermé.
+      **Comportement attendu quand le tool retourne :**
+        1. Lis \`directive\` pour savoir comment réagir (le navigateur est
+           fermé, ne demande pas à l'élève de cliquer, etc.).
+        2. Cite \`report\` mot pour mot dans ta réponse à l'élève.
+        3. Ne réinvente pas le récap, ne décore pas avec emoji.
+        4. Si l'élève demande une analyse, appelle \`revise_progress\` —
+           sinon arrête-toi après le \`report\`.
 
       Cap : ${sessionMaxCards} cartes maximum.
     `,
