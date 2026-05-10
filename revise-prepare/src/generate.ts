@@ -52,10 +52,37 @@ function buildUserPrompt(source: Source, topic: string, count: number): string {
   ].join("\n");
 }
 
-// Find the first balanced [...] block, ignoring brackets inside strings.
-function findBalancedArray(s: string): string | null {
-  let start = -1;
+// Walk a string starting at `start` (a `{` or `[`) and return the index
+// just past its matching closing brace, or -1 if the input is truncated.
+function scanBalanced(s: string, start: number, open: string, close: string): number {
   let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inString) {
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') { inString = true; continue; }
+    if (c === open) depth++;
+    else if (c === close) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+// Extract every balanced {...} object from inside an array `[...`. Stops
+// at the first object that doesn't close (truncation), returning what
+// could be parsed so far. This makes the parser tolerant of model output
+// that exceeds maxTokens mid-array.
+function extractObjectsFromArray(s: string): string[] | null {
+  // Locate the first '[' outside of strings.
+  let arrStart = -1;
   let inString = false;
   let escape = false;
   for (let i = 0; i < s.length; i++) {
@@ -66,21 +93,27 @@ function findBalancedArray(s: string): string | null {
       else if (c === '"') inString = false;
       continue;
     }
-    if (c === '"') {
-      inString = true;
-      continue;
-    }
-    if (c === "[") {
-      if (start === -1) start = i;
-      depth++;
-    } else if (c === "]") {
-      if (depth > 0) {
-        depth--;
-        if (depth === 0 && start !== -1) return s.slice(start, i + 1);
-      }
-    }
+    if (c === '"') { inString = true; continue; }
+    if (c === "[") { arrStart = i; break; }
   }
-  return null;
+  if (arrStart === -1) return null;
+  const objects: string[] = [];
+  let i = arrStart + 1;
+  while (i < s.length) {
+    // Skip whitespace and commas.
+    while (i < s.length && /[\s,]/.test(s[i])) i++;
+    if (i >= s.length) break;
+    if (s[i] === "]") break; // end of array
+    if (s[i] !== "{") {
+      // Garbage between objects — bail with whatever we have.
+      break;
+    }
+    const end = scanBalanced(s, i, "{", "}");
+    if (end === -1) break; // truncated mid-object
+    objects.push(s.slice(i, end));
+    i = end;
+  }
+  return objects;
 }
 
 // Some chat templates leak the model's reasoning channel into the content
@@ -101,22 +134,21 @@ function stripThinkingBlocks(s: string): string {
 
 export function parseProposedCards(raw: string): ProposedCard[] | null {
   const cleaned = stripThinkingBlocks(raw);
-  const block = findBalancedArray(cleaned);
-  if (!block) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(block);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(parsed)) return null;
+  const objectStrings = extractObjectsFromArray(cleaned);
+  if (!objectStrings || objectStrings.length === 0) return null;
   const out: ProposedCard[] = [];
-  for (const item of parsed) {
-    if (!item || typeof item !== "object") continue;
-    const obj = item as Record<string, unknown>;
-    const recto = typeof obj.recto === "string" ? obj.recto.trim() : "";
-    const verso = typeof obj.verso === "string" ? obj.verso.trim() : "";
-    const source = typeof obj.source === "string" ? obj.source.trim() : "";
+  for (const obj of objectStrings) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(obj);
+    } catch {
+      continue; // skip individual malformed entry
+    }
+    if (!parsed || typeof parsed !== "object") continue;
+    const o = parsed as Record<string, unknown>;
+    const recto = typeof o.recto === "string" ? o.recto.trim() : "";
+    const verso = typeof o.verso === "string" ? o.verso.trim() : "";
+    const source = typeof o.source === "string" ? o.source.trim() : "";
     if (recto.length === 0 || verso.length === 0) continue;
     out.push({ recto, verso, source });
   }
