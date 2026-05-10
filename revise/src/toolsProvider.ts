@@ -19,8 +19,56 @@ import { readCardsFile } from "./cardsFile";
 import { readState } from "./stateFile";
 import { todayISO } from "./srs";
 import { buildHtml, writeAndOpen, type HtmlCard } from "./htmlSession";
-import { openSession } from "./sessionServer";
+import { openSession, type VerifyFunc, type VerifyResult } from "./sessionServer";
 import type { Quality } from "./types";
+
+const VERIFY_SYSTEM_PROMPT = [
+  "Tu es un correcteur de flashcards.",
+  "On te donne une question, la réponse attendue (c'est la vérité), et la réponse de l'élève.",
+  "Tu juges si l'élève a répondu correctement, en étant indulgent sur la casse, les accents, et les variations mineures de formulation, mais strict sur le sens.",
+  "",
+  "Output : UNE seule ligne contenant un objet JSON valide, rien d'autre.",
+  "Schéma :",
+  "  { \"verdict\": \"correct\" | \"partial\" | \"wrong\", \"explanation\": \"<une phrase courte en français>\" }",
+  "",
+  "verdict :",
+  "  \"correct\" — l'élève a la bonne réponse, même formulée différemment.",
+  "  \"partial\" — l'élève a partiellement répondu (idée juste mais incomplète, ou approximative sur un détail clé).",
+  "  \"wrong\"   — la réponse de l'élève ne correspond pas à la réponse attendue.",
+  "",
+  "explanation : une seule phrase, factuelle, qui explique le verdict (par exemple « Bonne réponse. » ou « Tu as donné Lisbonne mais le verso parle de Porto. »).",
+].join("\n");
+
+function buildVerifyUserPrompt(question: string, expected: string, userAnswer: string): string {
+  return [
+    "Question : " + question,
+    "Réponse attendue : " + expected,
+    "Réponse de l'élève : " + JSON.stringify(userAnswer),
+    "",
+    "Output JSON :",
+  ].join("\n");
+}
+
+function parseVerifyJson(raw: string): { verdict: "correct" | "partial" | "wrong"; explanation: string } | null {
+  // Find first {...} block to be tolerant of preamble/postamble.
+  const match = raw.match(/\{[\s\S]*?\}/);
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[0]);
+    const v = parsed.verdict;
+    const e = typeof parsed.explanation === "string" ? parsed.explanation : "";
+    if (v !== "correct" && v !== "partial" && v !== "wrong") return null;
+    return { verdict: v, explanation: e };
+  } catch {
+    return null;
+  }
+}
+
+function verdictToQuality(v: "correct" | "partial" | "wrong"): Quality {
+  if (v === "correct") return 4;
+  if (v === "partial") return 3;
+  return 1;
+}
 
 function expandHome(p: string): string {
   if (p.startsWith("~")) return path.join(os.homedir(), p.slice(1));
@@ -392,8 +440,13 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     description: text`
       Ouvre une session de révision **interactive dans le navigateur** :
       le plugin lance un serveur HTTP local, ouvre une page web où
-      l'élève voit les cartes une à une et clique Encore/Difficile/Bien/
-      Facile (ou utilise les touches 1-4 / espace pour flip). **Chaque
+      l'élève **tape sa réponse** pour chaque carte. La page envoie la
+      réponse au plugin, **qui te rappelle (toi, le LLM) pour la vérifier
+      sémantiquement** contre le verso. Tu reçois la question, la réponse
+      attendue et la réponse de l'élève, et tu produis un verdict JSON
+      (correct / partial / wrong + explication courte). La page affiche
+      ce verdict avec le verso révélé, suggère une note SM-2, et l'élève
+      confirme avec Encore/Difficile/Bien/Facile (touches 1-4). **Chaque
       grade est appliqué directement à state.json** côté plugin.
 
       C'est le mode d'usage **principal** de revise. Préfère-le à
@@ -423,16 +476,59 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       try {
         const r = await resolveDeckOrError(revisePath, eleve, args.deck);
         if (!r.ok) return { error: r.error };
+
+        // Build the LLM-backed verifier. If no model is loaded at session
+        // start, we still provide a verifyAnswer that returns a fallback
+        // verdict on each call (the SPA will show its own fallback UI).
+        const verifyAnswer: VerifyFunc = async ({ question, expected, userAnswer, signal }) => {
+          const loaded = await ctl.client.llm.listLoaded();
+          if (loaded.length === 0) {
+            const result: VerifyResult = {
+              verdict: "wrong",
+              explanation: "Aucun modèle LLM chargé dans LM Studio — vérification impossible, note manuellement.",
+              suggested_quality: 1,
+            };
+            return result;
+          }
+          const model = loaded[0];
+          const resp = await model.respond(
+            [
+              { role: "system", content: VERIFY_SYSTEM_PROMPT },
+              { role: "user", content: buildVerifyUserPrompt(question, expected, userAnswer) },
+            ],
+            { temperature: 0.1, maxTokens: 200, signal },
+          );
+          const parsed = parseVerifyJson(resp.content);
+          if (!parsed) {
+            return {
+              verdict: "wrong",
+              explanation: "Réponse du LLM illisible — note manuellement.",
+              suggested_quality: 1,
+            };
+          }
+          return {
+            verdict: parsed.verdict,
+            explanation: parsed.explanation || "",
+            suggested_quality: verdictToQuality(parsed.verdict),
+          };
+        };
+
         const result = await openSession({
           revisePath,
           eleve,
           deck: r.deck,
           cap: sessionMaxCards,
+          verifyAnswer,
           onProgress: (ev) => {
             if (ev.kind === "ready") {
               ctx.status(`Navigateur ouvert · ${ev.queue_size} carte(s) en attente.`);
             } else if (ev.kind === "flipped") {
               ctx.status(`Carte ${ev.position}/${ev.total} retournée…`);
+            } else if (ev.kind === "verifying") {
+              ctx.status(`Carte ${ev.position}/${ev.total} · L'IA vérifie : ${JSON.stringify(ev.user_answer).slice(0, 60)}…`);
+            } else if (ev.kind === "verified") {
+              const label = ev.verdict === "correct" ? "Correct" : ev.verdict === "partial" ? "Partiellement" : "Faux";
+              ctx.status(`Carte ${ev.position}/${ev.total} · Verdict IA : ${label}.`);
             } else if (ev.kind === "graded") {
               const label =
                 ev.quality === 1

@@ -65,12 +65,13 @@ export async function resolveDeckName(
   const swapUnder = requested.replace(/-/g, "_");
   if (available.includes(swapUnder)) return { resolved: swapUnder, available };
 
-  // 3. Case-insensitive match (with swap).
-  const lower = requested.toLowerCase();
-  const lowerSwap = swapMinus.toLowerCase();
+  // 3. Case-insensitive + accent-stripped match (with hyphen/underscore swap).
+  const stripped = (s: string) =>
+    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const targets = [stripped(requested), stripped(swapMinus), stripped(swapUnder)];
   for (const d of available) {
-    const dl = d.toLowerCase();
-    if (dl === lower || dl === lowerSwap) return { resolved: d, available };
+    const ds = stripped(d);
+    if (targets.includes(ds)) return { resolved: d, available };
   }
 
   return { resolved: null, available };

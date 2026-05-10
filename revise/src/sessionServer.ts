@@ -17,9 +17,26 @@ export type ServerCard = {
 export type SessionProgress =
   | { kind: "ready"; queue_size: number }
   | { kind: "flipped"; card_id: string; position: number; total: number }
+  | { kind: "verifying"; card_id: string; user_answer: string; position: number; total: number }
+  | { kind: "verified"; card_id: string; verdict: Verdict; position: number; total: number }
   | { kind: "graded"; card_id: string; quality: Quality; position: number; total: number; new_interval: number; due: string }
   | { kind: "complete"; total: number; tally: Tally }
   | { kind: "aborted"; total: number; graded_count: number; tally: Tally };
+
+export type Verdict = "correct" | "partial" | "wrong";
+
+export type VerifyResult = {
+  verdict: Verdict;
+  explanation: string;
+  suggested_quality: Quality;
+};
+
+export type VerifyFunc = (params: {
+  question: string;
+  expected: string;
+  userAnswer: string;
+  signal: AbortSignal;
+}) => Promise<VerifyResult>;
 
 export type Tally = { again: number; hard: number; good: number; easy: number };
 
@@ -47,6 +64,7 @@ export type OpenSessionOptions = {
   cap: number;
   timeoutMs?: number;
   onProgress?: (ev: SessionProgress) => void;
+  verifyAnswer?: VerifyFunc;
 };
 
 function deckPaths(revisePath: string, eleve: string, deck: string) {
@@ -186,7 +204,7 @@ export async function openSession(opts: OpenSessionOptions): Promise<SessionResu
 
       if (method === "GET" && (url === "/" || url === "/index.html")) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(buildPage(deckTitle, cards));
+        res.end(buildPage(deckTitle, cards, !!opts.verifyAnswer));
         opts.onProgress?.({ kind: "ready", queue_size: total });
         return;
       }
@@ -205,6 +223,73 @@ export async function openSession(opts: OpenSessionOptions): Promise<SessionResu
           .catch(() => {
             res.writeHead(400);
             res.end();
+          });
+        return;
+      }
+
+      if (method === "POST" && url === "/verify") {
+        if (!opts.verifyAnswer) {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "no_llm_available" }));
+          return;
+        }
+        readJsonBody(req, 8 * 1024)
+          .then(async (parsed) => {
+            const cardId = typeof parsed?.card_id === "string" ? parsed.card_id : null;
+            const userAnswer = typeof parsed?.answer === "string" ? parsed.answer : null;
+            if (!cardId || !userAnswer) {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: "card_id and answer required" }));
+              return;
+            }
+            const card = cards.find((c) => c.id === cardId);
+            if (!card) {
+              res.writeHead(404, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: "card not found in queue" }));
+              return;
+            }
+            const position = graded.length + 1;
+            opts.onProgress?.({
+              kind: "verifying",
+              card_id: cardId,
+              user_answer: userAnswer,
+              position,
+              total,
+            });
+            try {
+              const ac = new AbortController();
+              const verdict = await opts.verifyAnswer!({
+                question: card.recto,
+                expected: card.verso,
+                userAnswer,
+                signal: ac.signal,
+              });
+              opts.onProgress?.({
+                kind: "verified",
+                card_id: cardId,
+                verdict: verdict.verdict,
+                position,
+                total,
+              });
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(
+                JSON.stringify({
+                  verdict: verdict.verdict,
+                  explanation: verdict.explanation,
+                  suggested_quality: verdict.suggested_quality,
+                  verso: card.verso,
+                }),
+              );
+            } catch (e) {
+              res.writeHead(500, { "Content-Type": "application/json" });
+              res.end(
+                JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
+              );
+            }
+          })
+          .catch((e) => {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
           });
         return;
       }
@@ -336,12 +421,14 @@ function escapeHtml(s: string): string {
   );
 }
 
-function buildPage(deckTitle: string, cards: ServerCard[]): string {
+function buildPage(deckTitle: string, cards: ServerCard[], hasVerifier: boolean): string {
   // The queue is inlined as JSON; markdown is rendered DOM-safe (createElement
   // + textContent only). Each grade hits POST /grade which updates state.json
   // server-side. On last grade, the server closes itself and the LLM tool
-  // resolves with the tally.
-  const payload = JSON.stringify({ deckTitle, cards });
+  // resolves with the tally. If hasVerifier is true, the SPA shows a text
+  // input for active recall and POSTs /verify (which delegates to the LLM)
+  // to grade the answer in semantic terms before showing the verso.
+  const payload = JSON.stringify({ deckTitle, cards, hasVerifier });
   const title = escapeHtml("Révision — " + deckTitle);
   return `<!doctype html>
 <html lang="fr">
@@ -385,16 +472,42 @@ function buildPage(deckTitle: string, cards: ServerCard[]): string {
   .verso { margin-top: 24px; padding-top: 24px; border-top: 1px dashed var(--line); color: #2c2c2c; }
   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; padding: 1px 5px;
     background: var(--line); border-radius: 4px; }
-  .actions { width: 100%; max-width: 720px; margin-top: 24px; display: flex; gap: 8px; }
-  .actions button { flex: 1; padding: 14px 8px; font: inherit; font-weight: 600; font-size: 15px; border: 0;
-    border-radius: 8px; color: white; cursor: pointer; transition: opacity .15s; }
+  .actions { width: 100%; max-width: 720px; margin-top: 24px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .actions button { flex: 1; min-width: 0; padding: 14px 8px; font: inherit; font-weight: 600; font-size: 15px; border: 0;
+    border-radius: 8px; color: white; cursor: pointer; transition: opacity .15s, box-shadow .15s; }
   .actions button:hover:not(:disabled) { opacity: .85; }
   .actions button:disabled { opacity: .35; cursor: not-allowed; }
+  .actions button.suggested { box-shadow: 0 0 0 3px rgba(0,0,0,.12), 0 0 0 5px currentColor; }
   .btn-flip { background: var(--ink); }
   .btn-again { background: var(--again); }
   .btn-hard { background: var(--hard); }
   .btn-good { background: var(--good); }
   .btn-easy { background: var(--easy); }
+  .btn-skip { background: var(--muted); flex: 0 0 auto; padding-left: 18px; padding-right: 18px; }
+  .input-row { width: 100%; max-width: 720px; margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+  .input-row textarea { width: 100%; min-height: 90px; padding: 12px 14px; border: 1px solid var(--line);
+    border-radius: 8px; font: inherit; font-size: 16px; resize: vertical; background: white; color: var(--ink); }
+  .input-row textarea:focus { outline: 2px solid var(--easy); outline-offset: -1px; }
+  .verdict { width: 100%; max-width: 720px; margin-top: 16px; padding: 14px 16px; border-radius: 8px;
+    border: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  .verdict.correct { background: #e8f5e9; border-color: #a5d6a7; }
+  .verdict.partial { background: #fff8e1; border-color: #ffe082; }
+  .verdict.wrong   { background: #fdecea; border-color: #f5b7b1; }
+  .verdict-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+  .verdict-badge { font-weight: 700; padding: 2px 10px; border-radius: 4px; color: white; font-size: 13px;
+    text-transform: uppercase; letter-spacing: .03em; }
+  .verdict-badge.correct { background: var(--good); }
+  .verdict-badge.partial { background: var(--hard); }
+  .verdict-badge.wrong   { background: var(--again); }
+  .verdict-answer { color: var(--muted); }
+  .verdict-answer b { color: var(--ink); }
+  .verdict-explain { color: #444; font-size: 14px; line-height: 1.4; }
+  .verifying { width: 100%; max-width: 720px; margin-top: 20px; padding: 14px 16px;
+    background: white; border: 1px solid var(--line); border-radius: 8px;
+    display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--muted); }
+  .spinner { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--ink);
+    border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .hint { width: 100%; max-width: 720px; margin-top: 12px; font-size: 13px; color: var(--muted);
     text-align: center; }
   .summary { width: 100%; max-width: 720px; background: var(--card); border: 1px solid var(--line);
@@ -420,7 +533,11 @@ function buildPage(deckTitle: string, cards: ServerCard[]): string {
 const PAYLOAD = ${payload};
 const tally = { 1: 0, 3: 0, 4: 0, 5: 0 };
 let index = 0;
-let revealed = false;
+// phase = "ask" (recto + input or flip-button), "verifying" (waiting on LLM),
+// "result" (verso + grade buttons, possibly with verdict)
+let phase = "ask";
+let userAnswer = "";
+let verdict = null;  // { verdict, explanation, suggested_quality, verso }
 let busy = false;
 let done = false;
 let err = "";
@@ -536,7 +653,8 @@ function render() {
 
   const card = PAYLOAD.cards[index];
   const total = PAYLOAD.cards.length;
-  const pct = Math.round(((index + (revealed ? 0.5 : 0)) / total) * 100);
+  const phaseFraction = phase === "ask" ? 0 : phase === "verifying" ? 0.3 : 0.5;
+  const pct = Math.round(((index + phaseFraction) / total) * 100);
   const tags = (card.tags || []).join(" · ");
 
   const topbar = el("div", { class: "topbar" },
@@ -557,41 +675,157 @@ function render() {
   const recto = el("div", { class: "recto" });
   recto.appendChild(buildMarkdown(card.recto));
   cardEl.appendChild(recto);
-  if (revealed) {
+  if (phase === "result") {
     const verso = el("div", { class: "verso" });
     verso.appendChild(buildMarkdown(card.verso));
     cardEl.appendChild(verso);
   }
 
-  let actions, hint;
-  if (revealed) {
-    actions = el("div", { class: "actions" },
-      el("button", { class: "btn-again", type: "button", disabled: busy, onclick: () => grade(1) }, "Encore (1)"),
-      el("button", { class: "btn-hard",  type: "button", disabled: busy, onclick: () => grade(3) }, "Difficile (2)"),
-      el("button", { class: "btn-good",  type: "button", disabled: busy, onclick: () => grade(4) }, "Bien (3)"),
-      el("button", { class: "btn-easy",  type: "button", disabled: busy, onclick: () => grade(5) }, "Facile (4)"),
-    );
-    hint = el("div", { class: "hint" }, "Touches : 1 = Encore · 2 = Difficile · 3 = Bien · 4 = Facile");
-  } else {
-    actions = el("div", { class: "actions" },
-      el("button", { class: "btn-flip", type: "button", onclick: reveal }, "Voir la réponse (espace)"),
-    );
-    hint = el("div", { class: "hint" }, "Réfléchis, puis appuie sur espace ou clique pour voir la réponse");
-  }
-
   app.appendChild(topbar);
   app.appendChild(progress);
   app.appendChild(cardEl);
-  app.appendChild(actions);
-  app.appendChild(hint);
+
+  if (phase === "ask") {
+    if (PAYLOAD.hasVerifier) {
+      const ta = el("textarea", {
+        id: "answer-input",
+        placeholder: "Tape ta réponse, puis appuie sur Entrée ou clique sur Vérifier…",
+        oninput: (e) => { userAnswer = e.target.value; updateAskButtons(); },
+        onkeydown: (e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            if (userAnswer.trim()) verify();
+          }
+        },
+      });
+      ta.value = userAnswer;
+      const inputRow = el("div", { class: "input-row" }, ta);
+      const actions = el("div", { class: "actions" },
+        el("button", {
+          id: "verify-btn",
+          class: "btn-good",
+          type: "button",
+          disabled: !userAnswer.trim() || busy,
+          onclick: verify,
+        }, "Vérifier (Entrée)"),
+        el("button", {
+          class: "btn-skip",
+          type: "button",
+          disabled: busy,
+          onclick: skip,
+        }, "Je ne sais pas"),
+      );
+      app.appendChild(inputRow);
+      app.appendChild(actions);
+      app.appendChild(el("div", { class: "hint" },
+        "Tape ta réponse pour que l'IA la vérifie, ou clique « Je ne sais pas » pour révéler la réponse directement.",
+      ));
+      // Autofocus the textarea
+      setTimeout(() => {
+        const ta2 = document.getElementById("answer-input");
+        if (ta2) ta2.focus();
+      }, 0);
+    } else {
+      // Fallback: no verifier available, classic flip mode.
+      const actions = el("div", { class: "actions" },
+        el("button", { class: "btn-flip", type: "button", onclick: skip }, "Voir la réponse (espace)"),
+      );
+      app.appendChild(actions);
+      app.appendChild(el("div", { class: "hint" },
+        "Réfléchis, puis appuie sur espace ou clique pour voir la réponse.",
+      ));
+    }
+  } else if (phase === "verifying") {
+    const v = el("div", { class: "verifying" },
+      el("div", { class: "spinner" }),
+      el("span", null, "L'IA vérifie ta réponse…"),
+    );
+    app.appendChild(v);
+  } else if (phase === "result") {
+    if (verdict) {
+      const cls = "verdict " + verdict.verdict;
+      const badgeCls = "verdict-badge " + verdict.verdict;
+      const label =
+        verdict.verdict === "correct" ? "Correct" :
+        verdict.verdict === "partial" ? "Partiellement" :
+        "Faux";
+      const v = el("div", { class: cls });
+      const row = el("div", { class: "verdict-row" },
+        el("span", { class: badgeCls }, label),
+        el("span", { class: "verdict-answer" }, "Ta réponse : ", el("b", null, userAnswer || "(vide)")),
+      );
+      v.appendChild(row);
+      if (verdict.explanation) {
+        v.appendChild(el("div", { class: "verdict-explain" }, verdict.explanation));
+      }
+      app.appendChild(v);
+    }
+    const suggested = verdict ? verdict.suggested_quality : 1;
+    const mkBtn = (cls, q, label) =>
+      el("button", {
+        class: cls + (q === suggested ? " suggested" : ""),
+        type: "button",
+        disabled: busy,
+        onclick: () => grade(q),
+      }, label);
+    const actions = el("div", { class: "actions" },
+      mkBtn("btn-again", 1, "Encore (1)"),
+      mkBtn("btn-hard",  3, "Difficile (2)"),
+      mkBtn("btn-good",  4, "Bien (3)"),
+      mkBtn("btn-easy",  5, "Facile (4)"),
+    );
+    app.appendChild(actions);
+    app.appendChild(el("div", { class: "hint" },
+      "Touches : 1 = Encore · 2 = Difficile · 3 = Bien · 4 = Facile",
+    ));
+  }
+
   if (err) {
     app.appendChild(el("div", { class: "error-banner" }, "Erreur : " + err));
   }
 }
 
-function reveal() {
-  if (revealed || done) return;
-  revealed = true;
+function updateAskButtons() {
+  const btn = document.getElementById("verify-btn");
+  if (!btn) return;
+  if (userAnswer.trim() && !busy) btn.removeAttribute("disabled");
+  else btn.setAttribute("disabled", "disabled");
+}
+
+async function verify() {
+  if (busy || done || phase !== "ask") return;
+  if (!userAnswer.trim()) return;
+  busy = true;
+  err = "";
+  phase = "verifying";
+  render();
+  try {
+    const card = PAYLOAD.cards[index];
+    const result = await postJson("/verify", { card_id: card.id, answer: userAnswer });
+    verdict = {
+      verdict: result.verdict,
+      explanation: result.explanation,
+      suggested_quality: result.suggested_quality,
+      verso: result.verso,
+    };
+    phase = "result";
+    busy = false;
+    render();
+  } catch (e) {
+    // Fall back: no verdict, show verso anyway, default q=1.
+    verdict = null;
+    phase = "result";
+    busy = false;
+    err = "Vérification échouée : " + String(e && e.message ? e.message : e) + ". La carte est révélée mais sans verdict — note manuellement.";
+    render();
+  }
+}
+
+function skip() {
+  if (busy || done || phase !== "ask") return;
+  verdict = null;
+  userAnswer = "";
+  phase = "result";
   render();
   postJson("/flipped", {
     card_id: PAYLOAD.cards[index].id,
@@ -600,7 +834,7 @@ function reveal() {
 }
 
 async function grade(q) {
-  if (busy || done) return;
+  if (busy || done || phase !== "result") return;
   busy = true;
   err = "";
   render();
@@ -609,7 +843,9 @@ async function grade(q) {
     const result = await postJson("/grade", { card_id: card.id, quality: q });
     tally[q] += 1;
     index += 1;
-    revealed = false;
+    phase = "ask";
+    userAnswer = "";
+    verdict = null;
     busy = false;
     if (result.complete || index >= PAYLOAD.cards.length) {
       done = true;
@@ -637,10 +873,12 @@ window.addEventListener("beforeunload", () => {
 
 document.addEventListener("keydown", (e) => {
   if (done) return;
-  if (!revealed && (e.key === " " || e.key === "Enter")) {
+  // Don't capture keys while typing in the textarea (handled by its own keydown).
+  if (e.target && e.target.tagName === "TEXTAREA") return;
+  if (phase === "ask" && !PAYLOAD.hasVerifier && (e.key === " " || e.key === "Enter")) {
     e.preventDefault();
-    reveal();
-  } else if (revealed && !busy) {
+    skip();
+  } else if (phase === "result" && !busy) {
     if (e.key === "1") grade(1);
     else if (e.key === "2") grade(3);
     else if (e.key === "3") grade(4);
