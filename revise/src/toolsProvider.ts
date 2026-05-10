@@ -604,13 +604,18 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     },
   });
 
+  // FL7 demo path: only the browser-based session is exposed, plus the
+  // bookkeeping tools. The chat-based fallback (reviseStartSession +
+  // reviseGrade + reviseAbort) and the no-persist spike (reviseOpenHtml)
+  // remain implemented in this file but are intentionally NOT returned
+  // here — the model would otherwise pick them sometimes at random.
+  void reviseStartSession;
+  void reviseGrade;
+  void reviseAbort;
+  void reviseOpenHtml;
   return [
     reviseListDecks,
-    reviseStartSession,
-    reviseGrade,
-    reviseProgress,
-    reviseAbort,
-    reviseOpenHtml,
     reviseOpenSession,
+    reviseProgress,
   ];
 }
