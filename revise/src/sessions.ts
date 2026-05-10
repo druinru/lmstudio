@@ -80,6 +80,61 @@ export async function resolveDeckName(
   return { resolved: null, available };
 }
 
+export type FindCandidatesResult = {
+  available: string[];
+  exact: string | null;
+  candidates: string[];
+};
+
+export async function findDeckCandidates(
+  revisePath: string,
+  eleve: string,
+  query: string,
+): Promise<FindCandidatesResult> {
+  const r = await resolveDeckName(revisePath, eleve, query);
+  if (r.resolved) {
+    return { available: r.available, exact: r.resolved, candidates: [] };
+  }
+
+  const tokenize = (s: string): string[] =>
+    s
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .split(/[\s_\-,;.]+/)
+      .filter((t) => t.length >= 2);
+
+  const queryTokens = tokenize(query);
+  if (queryTokens.length === 0) {
+    return { available: r.available, exact: null, candidates: [] };
+  }
+
+  // Score each deck by the number of overlapping tokens (substring match in
+  // either direction, so "pythagore" matches a deck token "pythagore" and
+  // also "geom-pythagore-thm").
+  const scored: { name: string; score: number }[] = [];
+  for (const d of r.available) {
+    const deckTokens = tokenize(d);
+    let score = 0;
+    for (const qt of queryTokens) {
+      for (const dt of deckTokens) {
+        if (dt === qt || dt.includes(qt) || qt.includes(dt)) {
+          score += 1;
+          break;
+        }
+      }
+    }
+    if (score > 0) scored.push({ name: d, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+
+  return {
+    available: r.available,
+    exact: null,
+    candidates: scored.map((s) => s.name),
+  };
+}
+
 export function eligibleCards(parsed: ParsedDeck): Card[] {
   // A card enters SRS unless validated is explicitly false.
   return parsed.cards.filter((c) => c.meta.validated !== false);

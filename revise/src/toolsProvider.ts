@@ -10,6 +10,7 @@ import {
   dueCardIds,
   eligibleCards,
   findCard,
+  findDeckCandidates,
   gradeCurrent,
   listDecks,
   resolveDeckName,
@@ -113,6 +114,76 @@ function verdictToQuality(v: "correct" | "partial" | "wrong"): Quality {
   if (v === "correct") return 4;
   if (v === "partial") return 3;
   return 1;
+}
+
+const FIND_DECK_SYSTEM_PROMPT = [
+  "Tu aides à choisir un deck de révision parmi une liste fixe.",
+  "",
+  "Règles strictes :",
+  "  1. Lis la requête de l'élève (en français en général).",
+  "  2. Choisis EXACTEMENT UN nom de deck dans la liste fournie qui correspond le mieux.",
+  "  3. Si aucun nom de la liste ne correspond raisonnablement, retourne null.",
+  "  4. N'INVENTE JAMAIS un nom qui n'est pas dans la liste fournie.",
+  "",
+  "Output : UN seul objet JSON sur UNE ligne, rien d'autre.",
+  "Schéma : { \"deck\": \"<nom-exact-de-la-liste-ou-null>\", \"reasoning\": \"<une phrase courte>\" }",
+].join("\n");
+
+function buildFindUserPrompt(query: string, available: string[]): string {
+  return [
+    "Requête de l'élève : " + JSON.stringify(query),
+    "",
+    "Decks disponibles :",
+    ...available.map((d) => "  - " + d),
+    "",
+    "Output JSON :",
+  ].join("\n");
+}
+
+function parseFindJson(raw: string, available: string[]): { deck: string | null; reasoning: string } | null {
+  // Reuse the balanced-brace finder defined for verify; recreate inline here
+  // to avoid coupling the two parsers.
+  let start = -1;
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  let block: string | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (inString) {
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') { inString = true; continue; }
+    if (c === "{") {
+      if (start === -1) start = i;
+      depth++;
+    } else if (c === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start !== -1) {
+          block = raw.slice(start, i + 1);
+          break;
+        }
+      }
+    }
+  }
+  if (!block) return null;
+  try {
+    const parsed = JSON.parse(block);
+    const d = parsed.deck;
+    const reasoning = typeof parsed.reasoning === "string" ? parsed.reasoning : "";
+    if (d === null || d === undefined) return { deck: null, reasoning };
+    if (typeof d !== "string") return null;
+    // Guardrail: the LLM must pick a name from the list. If it hallucinates
+    // a name that isn't in `available`, treat as null.
+    if (!available.includes(d)) return { deck: null, reasoning };
+    return { deck: d, reasoning };
+  } catch {
+    return null;
+  }
 }
 
 function expandHome(p: string): string {
@@ -494,9 +565,11 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       confirme avec Encore/Difficile/Bien/Facile (touches 1-4). **Chaque
       grade est appliqué directement à state.json** côté plugin.
 
-      C'est le mode d'usage **principal** de revise. Préfère-le à
-      \`revise_start_session\` (chat-based) sauf si l'utilisateur demande
-      explicitement une session par chat.
+      C'est le mode d'usage **principal** de revise. Si l'élève donne
+      une intention vague plutôt qu'un nom de deck exact (par exemple
+      « lance Pythagore » ou « le deck d'histoire »), appelle
+      \`revise_find\` D'ABORD pour résoudre le nom canonique, puis
+      \`revise_open_session\` avec le \`deck\` retourné.
 
       L'appel BLOQUE jusqu'à ce que l'élève ait terminé (queue épuisée),
       cliqué sur Arrêter, fermé l'onglet, ou jusqu'au timeout (30 min
@@ -609,6 +682,108 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     },
   });
 
+  const reviseFind = tool({
+    name: "revise_find",
+    description: text`
+      Trouve le deck qui correspond à une requête libre de l'élève (par
+      exemple "Pythagore", "histoire", "le truc sur les capitales").
+
+      Trois étapes en cascade côté plugin :
+        1. Match exact ou normalisé (case, accents, espaces, underscores
+           et tirets sont tous tolérés).
+        2. Match par tokens partagés entre la requête et les noms de
+           decks (« pythagore » trouve « geometrie-pythagore »).
+        3. Si rien ne match localement, le plugin consulte le LLM
+           (toi-même) avec la liste complète des decks et un prompt
+           strict pour deviner la meilleure correspondance.
+
+      Le champ \`kind\` te dit quoi faire ensuite :
+
+        kind="exact"     — Deck trouvé canoniquement. Utilise \`deck\`
+                           directement avec \`revise_open_session\`.
+        kind="candidate" — Un seul candidat plausible par tokens.
+                           Utilise \`deck\` directement.
+        kind="ambiguous" — Plusieurs candidats. Présente \`candidates\`
+                           à l'élève et demande lequel.
+        kind="llm_pick"  — Le LLM (toi) a choisi un deck dans la liste,
+                           explication dans \`reasoning\`. Confirme en
+                           une phrase puis lance la session.
+        kind="no_match"  — Aucun deck ne correspond. Liste \`available\`
+                           à l'élève et propose d'en créer un nouveau.
+
+      Préfère \`revise_find\` à \`revise_list_decks\` quand l'élève
+      donne une intention plutôt qu'un nom exact.
+    `,
+    parameters: {
+      query: z.string().min(1).describe("Requête libre de l'élève (mot-clé, sujet, intention)."),
+    },
+    implementation: async (args, ctx) => {
+      ctx.status(`Recherche pour "${args.query}"…`);
+      try {
+        const r = await findDeckCandidates(revisePath, eleve, args.query);
+        if (r.exact) {
+          ctx.status(`Trouvé : ${r.exact}.`);
+          return { kind: "exact", deck: r.exact, available: r.available };
+        }
+        if (r.candidates.length === 1) {
+          ctx.status(`Candidat unique : ${r.candidates[0]}.`);
+          return { kind: "candidate", deck: r.candidates[0], available: r.available };
+        }
+        if (r.candidates.length > 1) {
+          ctx.status(`${r.candidates.length} candidat(s) : ${r.candidates.join(", ")}.`);
+          return { kind: "ambiguous", candidates: r.candidates, available: r.available };
+        }
+        // No local match — consult the LLM.
+        if (r.available.length === 0) {
+          ctx.status("Aucun deck disponible.");
+          return {
+            kind: "no_match",
+            available: r.available,
+            reason: "Aucun deck n'est configuré pour cet élève.",
+          };
+        }
+        ctx.status("Pas de match local — consultation du LLM…");
+        const loaded = await ctl.client.llm.listLoaded();
+        if (loaded.length === 0) {
+          return {
+            kind: "no_match",
+            available: r.available,
+            reason: "Aucun match local et aucun LLM chargé pour le fallback.",
+          };
+        }
+        const model = loaded[0];
+        const resp = await model.respond(
+          [
+            { role: "system", content: FIND_DECK_SYSTEM_PROMPT },
+            { role: "user", content: buildFindUserPrompt(args.query, r.available) },
+          ],
+          { temperature: 0.2, maxTokens: 200 },
+        );
+        const raw = resp.content ?? "";
+        const parsed = parseFindJson(raw, r.available);
+        if (parsed && parsed.deck) {
+          ctx.status(`LLM suggère : ${parsed.deck}.`);
+          return {
+            kind: "llm_pick",
+            deck: parsed.deck,
+            reasoning: parsed.reasoning,
+            available: r.available,
+            raw_llm: raw,
+          };
+        }
+        ctx.status("LLM n'a pas trouvé de correspondance.");
+        return {
+          kind: "no_match",
+          available: r.available,
+          reason: parsed?.reasoning ?? "Le LLM n'a pas trouvé de deck pertinent dans la liste.",
+          raw_llm: raw,
+        };
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
+    },
+  });
+
   // FL7 demo path: only the browser-based session is exposed, plus the
   // bookkeeping tools. The chat-based fallback (reviseStartSession +
   // reviseGrade + reviseAbort) and the no-persist spike (reviseOpenHtml)
@@ -620,6 +795,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
   void reviseOpenHtml;
   return [
     reviseListDecks,
+    reviseFind,
     reviseOpenSession,
     reviseProgress,
   ];
