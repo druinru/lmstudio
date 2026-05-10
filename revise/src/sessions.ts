@@ -56,22 +56,25 @@ export async function resolveDeckName(
   }
   const available = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
 
-  // 1. Exact match.
+  // Fast path: exact match.
   if (available.includes(requested)) return { resolved: requested, available };
 
-  // 2. Hyphen/underscore swap.
-  const swapMinus = requested.replace(/_/g, "-");
-  if (available.includes(swapMinus)) return { resolved: swapMinus, available };
-  const swapUnder = requested.replace(/-/g, "_");
-  if (available.includes(swapUnder)) return { resolved: swapUnder, available };
+  // Normalise both sides aggressively: lowercase, strip diacritics, collapse
+  // any run of whitespace / underscore / hyphen into a single hyphen, trim.
+  // This makes "Capitales Européennes", "capitales_europeennes",
+  // "capitales-europeennes", "capitales  européennes" all match the canonical
+  // folder name.
+  const normalize = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[\s_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
 
-  // 3. Case-insensitive + accent-stripped match (with hyphen/underscore swap).
-  const stripped = (s: string) =>
-    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-  const targets = [stripped(requested), stripped(swapMinus), stripped(swapUnder)];
+  const target = normalize(requested);
   for (const d of available) {
-    const ds = stripped(d);
-    if (targets.includes(ds)) return { resolved: d, available };
+    if (normalize(d) === target) return { resolved: d, available };
   }
 
   return { resolved: null, available };
