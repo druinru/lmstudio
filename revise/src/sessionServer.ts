@@ -121,7 +121,7 @@ function buildReport(
   return [
     head,
     `Cartes vues : ${graded} / ${total}.`,
-    `Notes : ${tally.good} bien · ${tally.hard} difficiles · ${tally.again} à revoir · ${tally.easy} faciles.`,
+    `Notes : ${tally.good} ça va · ${tally.hard} mouais · ${tally.again} aïe · ${tally.easy} easy.`,
   ].join(" ");
 }
 
@@ -665,19 +665,19 @@ function render() {
     const summary = el("div", { class: "summary" },
       el("h2", null, "Session terminée — " + total + " carte(s)"),
       el("div", { class: "row" },
-        el("span", { class: "label again" }, "Encore"),
+        el("span", { class: "label again" }, "Aïe"),
         el("span", { class: "value" }, String(tally[1])),
       ),
       el("div", { class: "row" },
-        el("span", { class: "label hard" }, "Difficile"),
+        el("span", { class: "label hard" }, "Mouais"),
         el("span", { class: "value" }, String(tally[3])),
       ),
       el("div", { class: "row" },
-        el("span", { class: "label good" }, "Bien"),
+        el("span", { class: "label good" }, "Ça va"),
         el("span", { class: "value" }, String(tally[4])),
       ),
       el("div", { class: "row" },
-        el("span", { class: "label easy" }, "Facile"),
+        el("span", { class: "label easy" }, "Easy"),
         el("span", { class: "value" }, String(tally[5])),
       ),
       el("p", { class: "note" },
@@ -831,14 +831,14 @@ function render() {
         onclick: () => grade(q),
       }, label);
     const actions = el("div", { class: "actions" },
-      mkBtn("btn-again", 1, "Encore (1)"),
-      mkBtn("btn-hard",  3, "Difficile (2)"),
-      mkBtn("btn-good",  4, "Bien (3)"),
-      mkBtn("btn-easy",  5, "Facile (4)"),
+      mkBtn("btn-again", 1, "Aïe (1)"),
+      mkBtn("btn-hard",  3, "Mouais (2)"),
+      mkBtn("btn-good",  4, "Ça va (3)"),
+      mkBtn("btn-easy",  5, "Easy (4)"),
     );
     app.appendChild(actions);
     app.appendChild(el("div", { class: "hint" },
-      "Touches : 1 = Encore · 2 = Difficile · 3 = Bien · 4 = Facile",
+      "Touches : 1 = Aïe · 2 = Mouais · 3 = Ça va · 4 = Easy",
     ));
   }
 

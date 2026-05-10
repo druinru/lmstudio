@@ -169,19 +169,19 @@ function render() {
     const summary = el("div", { class: "summary" },
       el("h2", null, "Session terminée — " + total + " carte(s)"),
       el("div", { class: "row" },
-        el("span", { class: "label again" }, "Encore"),
+        el("span", { class: "label again" }, "Aïe"),
         el("span", { class: "value" }, String(tally[1])),
       ),
       el("div", { class: "row" },
-        el("span", { class: "label hard" }, "Difficile"),
+        el("span", { class: "label hard" }, "Mouais"),
         el("span", { class: "value" }, String(tally[3])),
       ),
       el("div", { class: "row" },
-        el("span", { class: "label good" }, "Bien"),
+        el("span", { class: "label good" }, "Ça va"),
         el("span", { class: "value" }, String(tally[4])),
       ),
       el("div", { class: "row" },
-        el("span", { class: "label easy" }, "Facile"),
+        el("span", { class: "label easy" }, "Easy"),
         el("span", { class: "value" }, String(tally[5])),
       ),
       el("p", { class: "note" },
@@ -220,12 +220,12 @@ function render() {
   let actions, hint;
   if (revealed) {
     actions = el("div", { class: "actions" },
-      el("button", { class: "btn-again", onclick: () => grade(1) }, "Encore (1)"),
-      el("button", { class: "btn-hard",  onclick: () => grade(3) }, "Difficile (2)"),
-      el("button", { class: "btn-good",  onclick: () => grade(4) }, "Bien (3)"),
-      el("button", { class: "btn-easy",  onclick: () => grade(5) }, "Facile (4)"),
+      el("button", { class: "btn-again", onclick: () => grade(1) }, "Aïe (1)"),
+      el("button", { class: "btn-hard",  onclick: () => grade(3) }, "Mouais (2)"),
+      el("button", { class: "btn-good",  onclick: () => grade(4) }, "Ça va (3)"),
+      el("button", { class: "btn-easy",  onclick: () => grade(5) }, "Easy (4)"),
     );
-    hint = el("div", { class: "hint" }, "Touches : 1 = Encore · 2 = Difficile · 3 = Bien · 4 = Facile");
+    hint = el("div", { class: "hint" }, "Touches : 1 = Aïe · 2 = Mouais · 3 = Ça va · 4 = Easy");
   } else {
     actions = el("div", { class: "actions" },
       el("button", { class: "btn-flip", onclick: reveal }, "Voir la réponse (espace)"),

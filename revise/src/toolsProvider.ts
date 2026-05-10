@@ -293,14 +293,16 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           (a) bonne réponse  → quality = 4
           (b) réponse fausse → quality = 1
           (c) "je ne sais pas" / silence → quality = 1
-          (d) "facile" → 5 ; "difficile" → 3 ; "encore"/"à revoir" → 1
-              ; "bien" → 4
+          (d) "easy"/"facile"/"trop facile" → 5 ;
+              "mouais"/"difficile"/"dur" → 3 ;
+              "aïe"/"encore"/"à revoir"/"je sais pas" → 1 ;
+              "ça va"/"bien"/"ok" → 4
 
       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
       INTERDITS — comportements à NE PAS reproduire :
       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-      ✗ Demander à l'élève de choisir entre Facile/Difficile/À revoir
+      ✗ Demander à l'élève de choisir entre Easy/Mouais/Aïe
         après qu'il a donné une réponse FAUSSE. La réponse était
         fausse, c'est quality=1, fin.
       ✗ Proposer "continue sans changer la note" ou "passer cette carte".
@@ -365,10 +367,10 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       \`revise_start_session\` ou par le précédent \`revise_grade\`).
 
       Quality :
-        1 = Encore   — réponse fausse, "je ne sais pas", ou silence.
-        3 = Difficile — l'élève dit "dur" ou hésite sérieusement.
-        4 = Bien     — bonne réponse (par défaut).
-        5 = Facile   — l'élève dit "trop facile" ou "trivial".
+        1 = Aïe    — réponse fausse, "je ne sais pas", ou silence.
+        3 = Mouais — l'élève dit "dur" ou hésite sérieusement.
+        4 = Ça va  — bonne réponse (par défaut).
+        5 = Easy   — l'élève dit "trop facile" ou "trivial".
 
       Forme de la réponse :
         • \`kind: "next"\` — tu reprends le PROTOCOLE STRICT pour
@@ -378,8 +380,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           session continue automatiquement.
         • \`kind: "complete"\` — session terminée. Annonce le récap
           \`tally\` de manière concise et factuelle, sans emoji.
-          Exemple : "Session terminée. 12 cartes : 9 bien, 2 difficiles,
-          1 à revoir."
+          Exemple : "Session terminée. 12 cartes : 9 ça va, 2 mouais,
+          1 aïe."
     `,
     parameters: {
       deck: z.string().min(1).describe("Deck name (same as in revise_start_session)."),
@@ -493,7 +495,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       **Visual spike — does NOT persist grades.** Build a self-contained
       HTML page with the cards currently due on a deck, and open it in
       the user's default browser. The student can flip cards, click
-      Again/Hard/Good/Easy, and see a tally at the end — but nothing is
+      Aïe/Mouais/Ça va/Easy, and see a tally at the end — but nothing is
       written to \`state.json\`.
 
       Use this to validate the visual UX of a session (typography, flip,
@@ -576,7 +578,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       attendue et la réponse de l'élève, et tu produis un verdict JSON
       (correct / partial / wrong + explication courte). La page affiche
       ce verdict avec le verso révélé, suggère une note SM-2, et l'élève
-      confirme avec Encore/Difficile/Bien/Facile (touches 1-4). **Chaque
+      confirme avec Aïe/Mouais/Ça va/Easy (touches 1-4). **Chaque
       grade est appliqué directement à state.json** côté plugin.
 
       C'est le mode d'usage **principal** de revise. Si l'élève donne
@@ -675,17 +677,17 @@ export async function toolsProvider(ctl: ToolsProviderController) {
             } else if (ev.kind === "graded") {
               const label =
                 ev.quality === 1
-                  ? "Encore"
+                  ? "Aïe"
                   : ev.quality === 3
-                    ? "Difficile"
+                    ? "Mouais"
                     : ev.quality === 4
-                      ? "Bien"
-                      : "Facile";
+                      ? "Ça va"
+                      : "Easy";
               ctx.status(`Carte ${ev.position}/${ev.total} · ${label} · revue dans ${ev.new_interval} j.`);
             } else if (ev.kind === "complete") {
               const t = ev.tally;
               ctx.status(
-                `Session terminée — ${ev.total} cartes : ${t.good} bien · ${t.hard} difficiles · ${t.again} à revoir · ${t.easy} faciles.`,
+                `Session terminée — ${ev.total} cartes : ${t.good} ça va · ${t.hard} mouais · ${t.again} aïe · ${t.easy} easy.`,
               );
             } else if (ev.kind === "aborted") {
               ctx.status(`Session interrompue (${ev.graded_count}/${ev.total} cartes notées).`);
