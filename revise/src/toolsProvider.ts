@@ -633,12 +633,10 @@ export async function toolsProvider(ctl: ToolsProviderController) {
               { role: "system", content: VERIFY_SYSTEM_PROMPT },
               { role: "user", content: buildVerifyUserPrompt(question, expected, userAnswer) },
             ],
-            // Budget generous enough to accommodate small/reasoning models
-            // (Gemma 4B, R1, etc.) that emit hundreds-to-thousands of tokens
-            // of analysis BEFORE the JSON verdict. parseVerifyJson strips
-            // those blocks; we just need to ensure the budget isn't cut
-            // mid-thought.
-            { temperature: 0.1, maxTokens: 3000, signal },
+            // Standardised at 8192 across all plugin LLM calls — large
+            // enough for any small/reasoning model's thought budget plus
+            // the JSON output, never the bottleneck.
+            { temperature: 0.1, maxTokens: 8192, signal },
           );
           const raw = resp.content ?? "";
           const parsed = parseVerifyJson(raw);
@@ -799,9 +797,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
             { role: "system", content: FIND_DECK_SYSTEM_PROMPT },
             { role: "user", content: buildFindUserPrompt(args.query, r.available) },
           ],
-          // Same rationale as the verify call above — small/reasoning
-          // models need budget for thought tokens before the JSON.
-          { temperature: 0.2, maxTokens: 2000 },
+          // Standardised at 8192 — see verifyAnswer above.
+          { temperature: 0.2, maxTokens: 8192 },
         );
         const raw = resp.content ?? "";
         const parsed = parseFindJson(raw, r.available);

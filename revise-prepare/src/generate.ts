@@ -174,11 +174,9 @@ export async function generateCards(
     ],
     {
       temperature: 0.4,
-      // Rough budget: each card ~80 tokens of JSON × 30 cards = ~2400, but
-      // small/reasoning models (Gemma, DeepSeek-R1, etc.) emit several
-      // thousand tokens of analysis BEFORE the JSON starts. We need to
-      // accommodate both, so the budget is generous.
-      maxTokens: 8000,
+      // Standardised at 8192 across all plugin LLM calls — large enough
+      // for small/reasoning models' thought budget plus the JSON output.
+      maxTokens: 8192,
       signal,
     },
   );
