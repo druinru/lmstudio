@@ -81,9 +81,23 @@ function findBalancedJson(s: string): string | null {
   return null;
 }
 
+// Some chat templates leak the model's reasoning channel into the content
+// stream (Gemma's `<|channel>thought\n...`, gpt-oss's `<|channel|>analysis
+// <|message|>...<|end|>`, R1's `<think>...</think>`). Strip them before
+// parsing so the verdict regex doesn't latch onto the word "wrong" inside
+// a reasoning paragraph.
+function stripThinkingBlocks(s: string): string {
+  let out = s;
+  out = out.replace(/<\|channel\|>[a-zA-Z]+<\|message\|>[\s\S]*?<\|end\|>/g, "");
+  out = out.replace(/<\|channel>[a-zA-Z]+\n[\s\S]*?(?=<\|end\|>|<\|start\|>|<channel\|>|\n\{|\n```|$)/g, "");
+  out = out.replace(/<think>[\s\S]*?<\/think>/g, "");
+  return out;
+}
+
 function parseVerifyJson(raw: string): { verdict: "correct" | "partial" | "wrong"; explanation: string } | null {
+  const cleaned = stripThinkingBlocks(raw);
   // 1. Try balanced JSON object extraction.
-  const block = findBalancedJson(raw);
+  const block = findBalancedJson(cleaned);
   if (block) {
     try {
       const parsed = JSON.parse(block);
@@ -98,10 +112,10 @@ function parseVerifyJson(raw: string): { verdict: "correct" | "partial" | "wrong
   }
   // 2. Fallback: regex-extract verdict + explanation even from broken JSON or
   //    a free-form sentence like `verdict: "correct"`.
-  const verdictMatch = raw.match(/verdict\s*[:=]\s*["']?(correct|partial|wrong)["']?/i);
+  const verdictMatch = cleaned.match(/verdict\s*[:=]\s*["']?(correct|partial|wrong)["']?/i);
   if (verdictMatch) {
     const v = verdictMatch[1].toLowerCase() as "correct" | "partial" | "wrong";
-    const expMatch = raw.match(/explanation\s*[:=]\s*["']([^"'\n]{1,400})["']/i);
+    const expMatch = cleaned.match(/explanation\s*[:=]\s*["']([^"'\n]{1,400})["']/i);
     return {
       verdict: v,
       explanation: expMatch ? expMatch[1] : "",
@@ -619,7 +633,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
               { role: "system", content: VERIFY_SYSTEM_PROMPT },
               { role: "user", content: buildVerifyUserPrompt(question, expected, userAnswer) },
             ],
-            { temperature: 0.1, maxTokens: 400, signal },
+            // Budget generous enough to accommodate small/reasoning models
+            // (Gemma 4B, R1, etc.) that emit hundreds-to-thousands of tokens
+            // of analysis BEFORE the JSON verdict. parseVerifyJson strips
+            // those blocks; we just need to ensure the budget isn't cut
+            // mid-thought.
+            { temperature: 0.1, maxTokens: 3000, signal },
           );
           const raw = resp.content ?? "";
           const parsed = parseVerifyJson(raw);
@@ -780,7 +799,9 @@ export async function toolsProvider(ctl: ToolsProviderController) {
             { role: "system", content: FIND_DECK_SYSTEM_PROMPT },
             { role: "user", content: buildFindUserPrompt(args.query, r.available) },
           ],
-          { temperature: 0.2, maxTokens: 200 },
+          // Same rationale as the verify call above — small/reasoning
+          // models need budget for thought tokens before the JSON.
+          { temperature: 0.2, maxTokens: 2000 },
         );
         const raw = resp.content ?? "";
         const parsed = parseFindJson(raw, r.available);
