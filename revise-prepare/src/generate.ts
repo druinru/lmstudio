@@ -83,8 +83,25 @@ function findBalancedArray(s: string): string | null {
   return null;
 }
 
+// Some chat templates leak the model's reasoning channel into the content
+// stream (e.g. Gemma's `<|channel>thought\n...<|end|>`, gpt-oss's
+// `<|channel|>analysis<|message|>...<|end|>`). Strip these before parsing
+// so they don't eat the balanced-bracket scanner's attention or cause
+// false positives.
+function stripThinkingBlocks(s: string): string {
+  let out = s;
+  // gpt-oss / harmony-style channels
+  out = out.replace(/<\|channel\|>[a-zA-Z]+<\|message\|>[\s\S]*?<\|end\|>/g, "");
+  // Gemma-style truncated channels (single-pipe, no <|message|>)
+  out = out.replace(/<\|channel>[a-zA-Z]+\n[\s\S]*?(?=<\|end\|>|<\|start\|>|\n\[|\n```|$)/g, "");
+  // Generic <think>...</think> blocks
+  out = out.replace(/<think>[\s\S]*?<\/think>/g, "");
+  return out;
+}
+
 export function parseProposedCards(raw: string): ProposedCard[] | null {
-  const block = findBalancedArray(raw);
+  const cleaned = stripThinkingBlocks(raw);
+  const block = findBalancedArray(cleaned);
   if (!block) return null;
   let parsed: unknown;
   try {
@@ -125,8 +142,11 @@ export async function generateCards(
     ],
     {
       temperature: 0.4,
-      // Rough budget: each card ~80 tokens of JSON. Headroom for 30 cards.
-      maxTokens: 4000,
+      // Rough budget: each card ~80 tokens of JSON × 30 cards = ~2400, but
+      // small/reasoning models (Gemma, DeepSeek-R1, etc.) emit several
+      // thousand tokens of analysis BEFORE the JSON starts. We need to
+      // accommodate both, so the budget is generous.
+      maxTokens: 8000,
       signal,
     },
   );

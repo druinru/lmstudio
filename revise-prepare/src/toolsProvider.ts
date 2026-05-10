@@ -124,9 +124,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         const model = loaded[0];
         const gen = await generateCards(model, source, topic, count);
         if (gen.cards.length === 0) {
+          const hint = gen.raw_response.includes("[")
+            ? "Le JSON était présent mais malformé."
+            : "Aucun tableau JSON détecté — le modèle a peut-être épuisé son budget de tokens en raisonnement avant d'écrire le tableau (essaie un modèle plus capable, ou réduis count).";
           return {
-            error: "Le LLM n'a produit aucune carte exploitable (JSON illisible ou vide).",
-            raw_response: gen.raw_response.slice(0, 1000),
+            error: `Le LLM n'a produit aucune carte exploitable. ${hint}`,
+            raw_response_tail: gen.raw_response.slice(-1500),
           };
         }
         ctx.status(`${gen.cards.length} carte(s) générée(s). Écriture du deck…`);
@@ -224,9 +227,12 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         const model = loaded[0];
         const gen = await generateCards(model, source, topic, count);
         if (gen.cards.length === 0) {
+          const hint = gen.raw_response.includes("[")
+            ? "Le JSON était présent mais malformé."
+            : "Aucun tableau JSON détecté — le modèle a peut-être épuisé son budget de tokens en raisonnement avant d'écrire le tableau.";
           return {
-            error: "Le LLM n'a produit aucune carte exploitable.",
-            raw_response: gen.raw_response.slice(0, 1000),
+            error: `Le LLM n'a produit aucune carte exploitable. ${hint}`,
+            raw_response_tail: gen.raw_response.slice(-1500),
           };
         }
         ctx.status(`${gen.cards.length} carte(s) générée(s). Append au deck…`);
