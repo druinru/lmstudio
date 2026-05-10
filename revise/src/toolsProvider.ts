@@ -699,17 +699,25 @@ export async function toolsProvider(ctl: ToolsProviderController) {
 
       Le champ \`kind\` te dit quoi faire ensuite :
 
-        kind="exact"     — Deck trouvé canoniquement. Utilise \`deck\`
-                           directement avec \`revise_open_session\`.
-        kind="candidate" — Un seul candidat plausible par tokens.
-                           Utilise \`deck\` directement.
-        kind="ambiguous" — Plusieurs candidats. Présente \`candidates\`
-                           à l'élève et demande lequel.
-        kind="llm_pick"  — Le LLM (toi) a choisi un deck dans la liste,
-                           explication dans \`reasoning\`. Confirme en
-                           une phrase puis lance la session.
-        kind="no_match"  — Aucun deck ne correspond. Liste \`available\`
-                           à l'élève et propose d'en créer un nouveau.
+        kind="exact"     — Deck trouvé canoniquement. Enchaîne SILENCIEUSEMENT
+                           sur \`revise_open_session\` avec \`deck\`. Pas de
+                           report ici, la transition doit être directe.
+        kind="candidate" — Un seul candidat plausible par tokens. Enchaîne
+                           SILENCIEUSEMENT sur \`revise_open_session\` avec
+                           \`deck\`. Pas de report ici.
+        kind="ambiguous" — Plusieurs candidats. \`report\` est fourni —
+                           cite-le verbatim et attends la réponse de l'élève.
+        kind="llm_pick"  — Le LLM (toi) a choisi un deck dans la liste.
+                           \`report\` est fourni — cite-le verbatim PUIS
+                           enchaîne sur \`revise_open_session\` dans le même
+                           tour (validation tacite, pas de question).
+        kind="no_match"  — Aucun deck ne correspond. \`report\` est fourni —
+                           cite-le verbatim et attends. Ne propose pas de
+                           créer un deck toi-même : le report le fait déjà.
+
+      Quand \`report\` est présent, cite-le mot pour mot et n'ajoute
+      rien — pas d'emoji, pas de paraphrase, pas de bullet décoratif.
+      \`directive\` est une consigne pour toi seul, ne la cite jamais.
 
       Préfère \`revise_find\` à \`revise_list_decks\` quand l'élève
       donne une intention plutôt qu'un nom exact.
@@ -731,15 +739,30 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         }
         if (r.candidates.length > 1) {
           ctx.status(`${r.candidates.length} candidat(s) : ${r.candidates.join(", ")}.`);
-          return { kind: "ambiguous", candidates: r.candidates, available: r.available };
+          const list = r.candidates.map((c) => `  - ${c}`).join("\n");
+          return {
+            kind: "ambiguous",
+            candidates: r.candidates,
+            available: r.available,
+            report: `Plusieurs decks pourraient correspondre à « ${args.query} » :\n${list}\nLequel veux-tu lancer ?`,
+            directive: "Cite le report verbatim et attends que l'élève choisisse. Ne lance aucune session avant sa réponse.",
+          };
         }
         // No local match — consult the LLM.
+        const buildNoMatchReport = (reason: string) => {
+          const list = r.available.length > 0
+            ? r.available.map((d) => `  - ${d}`).join("\n")
+            : "  (aucun)";
+          return `Aucun deck ne correspond à « ${args.query} ». Decks disponibles :\n${list}\nTu peux en choisir un, ou me demander d'en créer un nouveau sur ce sujet.`;
+        };
         if (r.available.length === 0) {
           ctx.status("Aucun deck disponible.");
           return {
             kind: "no_match",
             available: r.available,
             reason: "Aucun deck n'est configuré pour cet élève.",
+            report: `Tu n'as encore aucun deck de révision. Demande-moi d'en créer un sur le sujet de ton choix (par exemple « crée un deck sur la révolution française »).`,
+            directive: "Cite le report verbatim. Ne propose pas de lancer une session, il n'y a rien à lancer.",
           };
         }
         ctx.status("Pas de match local — consultation du LLM…");
@@ -769,6 +792,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
             reasoning: parsed.reasoning,
             available: r.available,
             raw_llm: raw,
+            report: `OK — je lance le deck « ${parsed.deck} ».`,
+            directive: "Cite le report verbatim PUIS appelle revise_open_session avec deck=" + parsed.deck + " dans le même tour. Pas de question de confirmation.",
           };
         }
         ctx.status("LLM n'a pas trouvé de correspondance.");
@@ -777,6 +802,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           available: r.available,
           reason: parsed?.reasoning ?? "Le LLM n'a pas trouvé de deck pertinent dans la liste.",
           raw_llm: raw,
+          report: buildNoMatchReport(parsed?.reasoning ?? ""),
+          directive: "Cite le report verbatim. Ne lance aucune session.",
         };
       } catch (e) {
         return { error: e instanceof Error ? e.message : String(e) };
