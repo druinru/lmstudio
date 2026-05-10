@@ -49,19 +49,64 @@ function buildVerifyUserPrompt(question: string, expected: string, userAnswer: s
   ].join("\n");
 }
 
-function parseVerifyJson(raw: string): { verdict: "correct" | "partial" | "wrong"; explanation: string } | null {
-  // Find first {...} block to be tolerant of preamble/postamble.
-  const match = raw.match(/\{[\s\S]*?\}/);
-  if (!match) return null;
-  try {
-    const parsed = JSON.parse(match[0]);
-    const v = parsed.verdict;
-    const e = typeof parsed.explanation === "string" ? parsed.explanation : "";
-    if (v !== "correct" && v !== "partial" && v !== "wrong") return null;
-    return { verdict: v, explanation: e };
-  } catch {
-    return null;
+function findBalancedJson(s: string): string | null {
+  // Locate the first balanced {...} block, ignoring braces inside strings.
+  let start = -1;
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inString) {
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') {
+      inString = true;
+      continue;
+    }
+    if (c === "{") {
+      if (start === -1) start = i;
+      depth++;
+    } else if (c === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start !== -1) return s.slice(start, i + 1);
+      }
+    }
   }
+  return null;
+}
+
+function parseVerifyJson(raw: string): { verdict: "correct" | "partial" | "wrong"; explanation: string } | null {
+  // 1. Try balanced JSON object extraction.
+  const block = findBalancedJson(raw);
+  if (block) {
+    try {
+      const parsed = JSON.parse(block);
+      const v = parsed.verdict;
+      const e = typeof parsed.explanation === "string" ? parsed.explanation : "";
+      if (v === "correct" || v === "partial" || v === "wrong") {
+        return { verdict: v, explanation: e };
+      }
+    } catch {
+      /* fall through to regex extraction */
+    }
+  }
+  // 2. Fallback: regex-extract verdict + explanation even from broken JSON or
+  //    a free-form sentence like `verdict: "correct"`.
+  const verdictMatch = raw.match(/verdict\s*[:=]\s*["']?(correct|partial|wrong)["']?/i);
+  if (verdictMatch) {
+    const v = verdictMatch[1].toLowerCase() as "correct" | "partial" | "wrong";
+    const expMatch = raw.match(/explanation\s*[:=]\s*["']([^"'\n]{1,400})["']/i);
+    return {
+      verdict: v,
+      explanation: expMatch ? expMatch[1] : "",
+    };
+  }
+  return null;
 }
 
 function verdictToQuality(v: "correct" | "partial" | "wrong"): Quality {
@@ -484,7 +529,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           const loaded = await ctl.client.llm.listLoaded();
           if (loaded.length === 0) {
             const result: VerifyResult = {
-              verdict: "wrong",
+              verdict: "unknown",
               explanation: "Aucun modèle LLM chargé dans LM Studio — vérification impossible, note manuellement.",
               suggested_quality: 1,
             };
@@ -496,20 +541,23 @@ export async function toolsProvider(ctl: ToolsProviderController) {
               { role: "system", content: VERIFY_SYSTEM_PROMPT },
               { role: "user", content: buildVerifyUserPrompt(question, expected, userAnswer) },
             ],
-            { temperature: 0.1, maxTokens: 200, signal },
+            { temperature: 0.1, maxTokens: 400, signal },
           );
-          const parsed = parseVerifyJson(resp.content);
+          const raw = resp.content ?? "";
+          const parsed = parseVerifyJson(raw);
           if (!parsed) {
             return {
-              verdict: "wrong",
-              explanation: "Réponse du LLM illisible — note manuellement.",
+              verdict: "unknown",
+              explanation: "Réponse du LLM illisible (pas de JSON valide trouvé) — note manuellement après avoir lu la réponse brute ci-dessous.",
               suggested_quality: 1,
+              raw_response: raw,
             };
           }
           return {
             verdict: parsed.verdict,
             explanation: parsed.explanation || "",
             suggested_quality: verdictToQuality(parsed.verdict),
+            raw_response: raw,
           };
         };
 

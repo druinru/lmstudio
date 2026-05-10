@@ -23,12 +23,13 @@ export type SessionProgress =
   | { kind: "complete"; total: number; tally: Tally }
   | { kind: "aborted"; total: number; graded_count: number; tally: Tally };
 
-export type Verdict = "correct" | "partial" | "wrong";
+export type Verdict = "correct" | "partial" | "wrong" | "unknown";
 
 export type VerifyResult = {
   verdict: Verdict;
   explanation: string;
   suggested_quality: Quality;
+  raw_response?: string;
 };
 
 export type VerifyFunc = (params: {
@@ -277,6 +278,7 @@ export async function openSession(opts: OpenSessionOptions): Promise<SessionResu
                   verdict: verdict.verdict,
                   explanation: verdict.explanation,
                   suggested_quality: verdict.suggested_quality,
+                  raw_response: verdict.raw_response ?? null,
                   verso: card.verso,
                 }),
               );
@@ -493,12 +495,20 @@ function buildPage(deckTitle: string, cards: ServerCard[], hasVerifier: boolean)
   .verdict.correct { background: #e8f5e9; border-color: #a5d6a7; }
   .verdict.partial { background: #fff8e1; border-color: #ffe082; }
   .verdict.wrong   { background: #fdecea; border-color: #f5b7b1; }
+  .verdict.unknown { background: #f1f3f4; border-color: #d0d4d8; }
   .verdict-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
   .verdict-badge { font-weight: 700; padding: 2px 10px; border-radius: 4px; color: white; font-size: 13px;
     text-transform: uppercase; letter-spacing: .03em; }
   .verdict-badge.correct { background: var(--good); }
   .verdict-badge.partial { background: var(--hard); }
   .verdict-badge.wrong   { background: var(--again); }
+  .verdict-badge.unknown { background: var(--muted); }
+  .debug-box { width: 100%; max-width: 720px; margin-top: 12px; padding: 10px 14px; background: #fafaf6;
+    border: 1px dashed var(--line); border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; color: #555; line-height: 1.4; max-height: 240px; overflow: auto; white-space: pre-wrap;
+    word-break: break-word; }
+  .debug-box .debug-label { font-weight: 700; color: var(--ink); display: block; margin-bottom: 6px;
+    text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
   .verdict-answer { color: var(--muted); }
   .verdict-answer b { color: var(--ink); }
   .verdict-explain { color: #444; font-size: 14px; line-height: 1.4; }
@@ -590,10 +600,16 @@ function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   if (attrs) {
     for (const k of Object.keys(attrs)) {
-      if (k === "class") node.className = attrs[k];
-      else if (k.startsWith("on") && typeof attrs[k] === "function") {
-        node.addEventListener(k.slice(2), attrs[k]);
-      } else if (attrs[k] != null) node.setAttribute(k, String(attrs[k]));
+      const v = attrs[k];
+      if (k === "class") node.className = v;
+      else if (k.startsWith("on") && typeof v === "function") {
+        node.addEventListener(k.slice(2), v);
+      } else if (k === "disabled" || k === "checked" || k === "readonly") {
+        // Boolean HTML attributes: presence disables/checks. Only set when truthy.
+        if (v) node.setAttribute(k, k);
+      } else if (v != null && v !== false) {
+        node.setAttribute(k, String(v));
+      }
     }
   }
   for (const c of children) {
@@ -748,6 +764,7 @@ function render() {
       const label =
         verdict.verdict === "correct" ? "Correct" :
         verdict.verdict === "partial" ? "Partiellement" :
+        verdict.verdict === "unknown" ? "Indéterminé" :
         "Faux";
       const v = el("div", { class: cls });
       const row = el("div", { class: "verdict-row" },
@@ -759,6 +776,16 @@ function render() {
         v.appendChild(el("div", { class: "verdict-explain" }, verdict.explanation));
       }
       app.appendChild(v);
+
+      // Debug box: shows the raw LLM output, useful when the verdict is
+      // unexpected (parse failure, wrong judgment, weird format).
+      if (verdict.raw_response) {
+        const dbg = el("div", { class: "debug-box" },
+          el("span", { class: "debug-label" }, "Réponse brute du LLM (debug)"),
+          document.createTextNode(verdict.raw_response),
+        );
+        app.appendChild(dbg);
+      }
     }
     const suggested = verdict ? verdict.suggested_quality : 1;
     const mkBtn = (cls, q, label) =>
@@ -806,6 +833,7 @@ async function verify() {
       verdict: result.verdict,
       explanation: result.explanation,
       suggested_quality: result.suggested_quality,
+      raw_response: result.raw_response,
       verso: result.verso,
     };
     phase = "result";
