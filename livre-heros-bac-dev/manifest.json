@@ -1,0 +1,7 @@
+{
+  "type": "plugin",
+  "runner": "node",
+  "owner": "zexigh",
+  "name": "livre-heros-bac-dev",
+  "revision": 1
+}

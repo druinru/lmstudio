@@ -8,7 +8,7 @@ export const configSchematics = createConfigSchematics()
       displayName: "Mode d'inférence",
       hint: "'local' = utilise l'instance LM Studio de ce poste (localHost/localModel). 'remote' = appelle une instance distante (remoteHost/remoteModel). Tout autre valeur retombe sur 'remote'.",
     },
-    "remote",
+    "local",
   )
   .field(
     "localHost",
