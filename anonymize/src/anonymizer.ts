@@ -17,6 +17,21 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// If the input already contains literal pseudonyms (e.g. re-processing an
+// already-redacted document), find the highest index per type so we can
+// start our own counters past them and avoid output collisions.
+const PSEUDO_LIKE = /\[(EMAIL|TEL|CB|NIR|IBAN|NOM|CUSTOM)_(\d+)\]/g;
+
+function findExistingPseudoMax(text: string): Record<string, number> {
+  const max: Record<string, number> = {};
+  for (const m of text.matchAll(PSEUDO_LIKE)) {
+    const type = m[1];
+    const n = parseInt(m[2], 10);
+    if (max[type] === undefined || max[type] < n) max[type] = n;
+  }
+  return max;
+}
+
 // Group different textual writings of the same logical value under one pseudonym.
 // Example: "06 12 34 56 78" and "+33 6 12 34 56 78" both → "0612345678".
 function normalizeValue(type: SpanType, value: string): string {
@@ -35,20 +50,23 @@ function normalizeValue(type: SpanType, value: string): string {
       return value.replace(/\s+/g, "").toUpperCase();
     case "EMAIL":
       return value.toLowerCase();
+    case "NOM":
+      return value.toLocaleLowerCase("fr");
     default:
       return value;
   }
 }
 
-function findLiteral(text: string, needle: string, type: SpanType): Span[] {
+function findLiteral(text: string, needle: string, type: SpanType, caseInsensitive: boolean): Span[] {
   const trimmed = needle.trim();
   if (!trimmed) return [];
   const escaped = escapeRegex(trimmed);
+  const flags = caseInsensitive ? "giu" : "gu";
   let re: RegExp;
   try {
-    re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu");
+    re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, flags);
   } catch {
-    re = new RegExp(escaped, "g");
+    re = new RegExp(escaped, caseInsensitive ? "gi" : "g");
   }
   const out: Span[] = [];
   for (const m of text.matchAll(re)) {
@@ -61,18 +79,22 @@ export function anonymize(text: string, args: AnonymizeArgs): AnonymizeResult {
   const spans: Span[] = [...detectAll(text, { international: args.international })];
 
   for (const name of args.names ?? []) {
-    spans.push(...findLiteral(text, name, "NOM"));
+    spans.push(...findLiteral(text, name, "NOM", true));
   }
   const customs = [...(args.customTerms ?? []), ...(args.configCustomTerms ?? [])];
   for (const term of customs) {
-    spans.push(...findLiteral(text, term, "CUSTOM"));
+    spans.push(...findLiteral(text, term, "CUSTOM", false));
   }
 
   const resolved = dedupeSpans(spans);
 
   const pseudoFor = new Map<string, string>();
   const firstSeen = new Map<string, string>();
-  const counts: Record<string, number> = {};
+  // `running` counts past any pre-existing literals so generated pseudonyms
+  // can't collide. `added` counts only new redactions and is what the caller
+  // sees in the result.
+  const running: Record<string, number> = { ...findExistingPseudoMax(text) };
+  const added: Record<string, number> = {};
   function keyFor(s: Span): string {
     return `${s.type}|${normalizeValue(s.type, s.value)}`;
   }
@@ -80,8 +102,9 @@ export function anonymize(text: string, args: AnonymizeArgs): AnonymizeResult {
     const key = keyFor(s);
     const cached = pseudoFor.get(key);
     if (cached) return cached;
-    counts[s.type] = (counts[s.type] ?? 0) + 1;
-    const p = `[${s.type}_${counts[s.type]}]`;
+    running[s.type] = (running[s.type] ?? 0) + 1;
+    added[s.type] = (added[s.type] ?? 0) + 1;
+    const p = `[${s.type}_${running[s.type]}]`;
     pseudoFor.set(key, p);
     firstSeen.set(key, s.value);
     return p;
@@ -101,5 +124,5 @@ export function anonymize(text: string, args: AnonymizeArgs): AnonymizeResult {
     result = result.slice(0, s.start) + p + result.slice(s.end);
   }
 
-  return { anonymized: result, mapping, counts };
+  return { anonymized: result, mapping, counts: added };
 }
