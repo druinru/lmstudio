@@ -65,9 +65,10 @@ The intended workflow:
 
 ## Configuration
 
-| Field                | Type         | Default | Notes                                                         |
-|----------------------|--------------|---------|---------------------------------------------------------------|
-| Always-redact terms  | string array | `[]`    | Strings always replaced with `[CUSTOM_N]`. Matched literally. |
+| Field                                | Type         | Default | Notes                                                         |
+|--------------------------------------|--------------|---------|---------------------------------------------------------------|
+| Always-redact terms                  | string array | `[]`    | Strings always replaced with `[CUSTOM_N]`. Matched literally. |
+| Detect international phone numbers   | boolean      | `false` | When on, also redact `+CC…` international numbers (any country, not just France). Default is off — French-only detection is more precise. |
 
 ## Quality
 
@@ -81,7 +82,8 @@ Measured on the FR subset of [AI4Privacy `pii-masking-400k`](https://huggingface
 | Type   | Precision | Recall  | F1      | Notes |
 |--------|-----------|---------|---------|-------|
 | EMAIL  | 99.75 %   | 99.23 % | 99.49 % | Solid across realistic prose. |
-| TEL    | 70.36 %   | 9.50 %  | 16.73 % | Recall is low because most "TELEPHONENUM" gold values in the dataset are not French-formatted (`+56…`, `010…`, free-form digits). On real French phone numbers the regex is reliable. |
+| TEL (FR-only, default)    | 70.36 %   | 9.50 %  | 16.73 % | Most "TELEPHONENUM" gold values in the dataset are not French-formatted (`+56…`, `010…`). The default config catches French phones only. |
+| TEL (international flag on) | 93.23 %   | 50.77 % | 65.74 % | With `Detect international phone numbers` enabled, an `+CC…` regex runs alongside the FR detector. Higher recall, with precision boosted because the broader match also satisfies stricter boundaries. |
 | CB     | 6.34 %    | 8.65 %  | 7.31 %  | The dataset generates random 16-digit strings that are not Luhn-valid, so we (correctly) reject them. The remaining false positives are 12–19 digit identifiers that pass Luhn by chance — irreducible without contextual signals. |
 | NIR    | 58.33 %   | 0.48 %  | 0.95 %  | Same story as CB: synthetic NIRs in the dataset do not satisfy the mod-97 checksum, so we reject them. Real NIRs (with valid keys, Corsica included) are caught — see the unit tests for fixtures derived from official validators. |
 

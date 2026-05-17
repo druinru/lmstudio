@@ -41,9 +41,24 @@ boundaries used to cost ~5 000 false positives on AI4Privacy FR; the
 regression test `phone regex does not match inside a longer digit run`
 locks the fix in place.
 
-**Out of scope (today):** non-French country codes, premium numbers
-(`08…`), short numbers (`3…`). See [ROADMAP.md](ROADMAP.md) for the
-international-number plan.
+**International numbers (opt-in).** When the config field
+`Detect international phone numbers` is on, a second pattern runs:
+
+```
+/(?<![\d.\-])\+[1-9]\d{0,2}[ .-]?\d(?:[ .-]?\d){6,13}(?![.\-]?\d)/g
+```
+
+This matches any `+CC…` form (country code 1–3 digits, then 7–14 more
+digits with optional space/dot/dash separators), so DE `+49 30 12345678`,
+UK `+44 20 7946 0958`, US `+1 555 123 4567` etc. are caught. On
+AI4Privacy FR this lifts TEL recall from 9.5 % to ~51 % (F1 16.7 %
+→ 65.7 %) at no measurable precision cost.
+
+The international and French regex can both match the same `+33…` number;
+[DESIGN.md dedup priority](DESIGN.md#dedup-priority) collapses them to a
+single span.
+
+**Other out-of-scope:** premium numbers (`08…`), short numbers (`3…`).
 
 **Coreference:** `normalizeValue` strips separators and rewrites the
 prefix to `0`, so `"06 12 34 56 78"` and `"+33 6 12 34 56 78"` collapse

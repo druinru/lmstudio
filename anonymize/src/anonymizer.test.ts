@@ -114,6 +114,24 @@ test("anonymize: empty input produces empty mapping", () => {
   assert.deepEqual(r.counts, {});
 });
 
+test("anonymize: international flag enables non-FR phones, off by default", () => {
+  const text = "FR +33 6 12 34 56 78 ; DE +49 30 12345678 ; US +1 555 123 4567";
+  // Default: only the +33 number is redacted.
+  const off = anonymize(text, {});
+  assert.equal(off.counts.TEL, 1);
+  // With the flag: three distinct phones redacted.
+  const on = anonymize(text, { international: true });
+  assert.equal(on.counts.TEL, 3);
+});
+
+test("anonymize: international does not double-count the +33 form", () => {
+  // When international is on, +33 numbers are caught by both regexes; dedup
+  // must keep one pseudonym only.
+  const text = "Number: +33 6 12 34 56 78 only once.";
+  const r = anonymize(text, { international: true });
+  assert.equal(r.counts.TEL, 1);
+});
+
 test("anonymize: handles accented names", () => {
   const text = "Hélène et François vont à Paris.";
   const r = anonymize(text, { names: ["Hélène", "François"] });

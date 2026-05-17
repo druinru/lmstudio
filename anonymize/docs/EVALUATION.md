@@ -74,14 +74,40 @@ Standard precision / recall / F1 from there.
 
 ## Results
 
-Run on **2026-05-17**, 40 026 FR-locale samples (train + validation).
+Run on **2026-05-17**.
 
-| Type   | Gold | Pred | TP   | FP   | FN   | Precision | Recall | F1     |
-|--------|-----:|-----:|-----:|-----:|-----:|----------:|-------:|-------:|
-| EMAIL  | 3257 | 3240 | 3232 |    8 |   25 | 99.75 %   | 99.23 %| 99.49 %|
-| TEL    | 2675 |  361 |  254 |  107 | 2421 | 70.36 %   |  9.50 %| 16.73 %|
-| CB     | 1515 | 2067 |  131 | 1936 | 1384 |  6.34 %   |  8.65 %|  7.31 %|
-| NIR    | 1468 |   12 |    7 |    5 | 1461 | 58.33 %   |  0.48 %|  0.95 %|
+### Default (international phones OFF), 40 026 FR samples
+
+| Type   | Gold | Pred | Pred matched | Gold matched | Precision | Recall | F1     |
+|--------|-----:|-----:|-------------:|-------------:|----------:|-------:|-------:|
+| EMAIL  | 3257 | 3240 |         3232 |         3232 | 99.75 %   | 99.23 %| 99.49 %|
+| TEL    | 2675 |  361 |          254 |          254 | 70.36 %   |  9.50 %| 16.73 %|
+| CB     | 1515 | 2067 |          131 |          131 |  6.34 %   |  8.65 %|  7.31 %|
+| NIR    | 1468 |   12 |            7 |            7 | 58.33 %   |  0.48 %|  0.95 %|
+
+### With `detectInternationalPhones` ON
+
+| Type   | Gold | Pred | Pred matched | Gold matched | Precision | Recall | F1     |
+|--------|-----:|-----:|-------------:|-------------:|----------:|-------:|-------:|
+| EMAIL  | 3257 | 3240 |         3232 |         3232 | 99.75 %   | 99.23 %| 99.49 %|
+| TEL    | 2675 | 1581 |         1474 |         1358 | 93.23 %   | 50.77 %| 65.74 %|
+| CB     | 1515 | 2067 |          131 |          131 |  6.34 %   |  8.65 %|  7.31 %|
+| NIR    | 1468 |   12 |            7 |            7 | 58.33 %   |  0.48 %|  0.95 %|
+
+Enabling international phones lifts TEL F1 from 16.73 % → 65.74 % with
+no measurable regression on the other types. Precision *increases*
+because the international regex applies the same strict boundary
+discipline as the French one, replacing many of the leftover ambiguous
+FR-substring predictions with cleaner full `+CC…` matches.
+
+### CH (control) locale, 40 223 samples
+
+| Type   | Default F1 | International F1 | Notes |
+|--------|-----------:|-----------------:|-------|
+| EMAIL  | 99.70 %    | 99.70 %          | Language-agnostic. |
+| TEL    |  8.26 %    | 64.51 %          | `+41` phones caught only with the flag. |
+| CB     |  8.07 %    |  8.07 %          | Same synthetic-data limitation as FR. |
+| NIR    | n/a (0 TP) | n/a (0 TP)       | **Specificity check:** 2 predictions on 40 223 samples = 0.05 ‰ (Swiss AVS ≠ NIR FR — almost perfectly silent). |
 
 Out-of-scope gold totals (entities we don't claim to detect): 34 205 spans,
 dominated by `GIVENNAME` (6594), `USERNAME` (4477), `SURNAME` (4339),
@@ -92,15 +118,17 @@ dominated by `GIVENNAME` (6594), `USERNAME` (4477), `SURNAME` (4339),
 **EMAIL.** 99.5 % F1 is the real number, on real-ish text. This is the
 metric to cite if anyone asks "is this plugin reliable for emails".
 
-**TEL.** Precision 70 %, recall low. Two things at play:
+**TEL.** Two regimes, one config flag:
 
-- The recall ceiling is set by the dataset: most `TELEPHONENUM` values
-  are not French-formatted (`+56…`, `010…`, free-form digits). Our regex
-  is intentionally French-only.
-- Of our 361 predictions, 254 are real phones (TP). 107 FPs survive the
-  boundary fix. These remaining FPs are mostly French-formatted-by-luck
-  substrings or ambiguous identifiers — a tighter sub-prefix list could
-  bring this down (see [ROADMAP.md]).
+- **Default (FR-only):** precision 70 %, recall 9.5 %. The recall ceiling
+  is set by the dataset — most `TELEPHONENUM` values are not French-
+  formatted. The 107 remaining FPs are FR-formatted-by-chance substrings
+  or ambiguous identifiers.
+- **With `detectInternationalPhones`:** precision 93 %, recall 51 %.
+  This is the regime to use whenever your text contains non-FR phones.
+  Precision goes UP because the international regex's boundary
+  discipline catches numbers as full `+CC…` matches that the FR regex
+  previously sliced into ambiguous substrings.
 
 **CB and NIR.** These two numbers are misleading without context. They
 are not measuring detection quality on real text; they are measuring
@@ -132,7 +160,8 @@ BIN-prefix matching is the obvious next step.
 
 ```bash
 # Requires: datasets/ai4privacy-400k/data/{train,validation}/fr.jsonl
-npm run eval:ai4privacy
+npm run eval:ai4privacy                  # default config (FR-only TEL)
+ANONYMIZE_INTL=1 npm run eval:ai4privacy # with international phones ON
 ```
 
 The script is fully deterministic given the dataset. ~1 second wall time

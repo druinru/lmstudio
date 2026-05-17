@@ -6,6 +6,7 @@ import { anonymize } from "./anonymizer";
 export async function toolsProvider(ctl: ToolsProviderController) {
   const config = ctl.getPluginConfig(configSchematics);
   const configCustomTerms = config.get("alwaysRedact");
+  const international = config.get("detectInternationalPhones");
 
   const anonymizeText = tool({
     name: "anonymize_text",
@@ -54,6 +55,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         names: args.names,
         customTerms: args.custom_terms,
         configCustomTerms,
+        international,
       });
       const totalRedactions = Object.values(result.counts).reduce((s, n) => s + n, 0);
       ctx.status(

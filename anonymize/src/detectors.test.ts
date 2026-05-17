@@ -171,6 +171,36 @@ test("detectAll: phone still matches when adjacent to non-digit punctuation", ()
   }
 });
 
+test("detectAll: international phones not detected by default", () => {
+  const text = "DE: +49 30 12345678  UK: +44 20 7946 0958  US: +1 555 123 4567";
+  const tels = detectAll(text).filter((s) => s.type === "TEL");
+  assert.equal(tels.length, 0);
+});
+
+test("detectAll: international phones detected with option", () => {
+  const text = "DE: +49 30 12345678  UK: +44 20 7946 0958  US: +1 555 123 4567";
+  const tels = detectAll(text, { international: true }).filter((s) => s.type === "TEL");
+  assert.equal(tels.length, 3);
+});
+
+test("detectAll: international option preserves French detection", () => {
+  // detectAll may produce overlapping spans (FR + INT for the same +33 number);
+  // dedup happens at the anonymizer layer. Here we just verify each format is
+  // covered by at least one candidate.
+  const text = "FR: +33 6 12 34 56 78 DE: +49 30 12345678 domestic: 0612345678";
+  const tels = detectAll(text, { international: true }).filter((s) => s.type === "TEL");
+  assert.ok(tels.some((t) => t.value.startsWith("+33")), "FR international form");
+  assert.ok(tels.some((t) => t.value.startsWith("+49")), "DE international form");
+  assert.ok(tels.some((t) => t.value === "0612345678"), "FR domestic form");
+});
+
+test("detectAll: international regex does not slice inside long digit runs", () => {
+  // Regression equivalent to the AVS bug, but for international form.
+  const text = "Ref: 99+44.20.7946.0958.123 should not match a phone.";
+  const tels = detectAll(text, { international: true }).filter((s) => s.type === "TEL");
+  assert.equal(tels.length, 0);
+});
+
 test("detectAll: invalid IBAN format is not redacted", () => {
   // Looks like an IBAN by length but mod-97 fails.
   const text = "Ref: FR9999999999999999999999999";

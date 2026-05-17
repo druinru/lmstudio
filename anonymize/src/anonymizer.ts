@@ -4,6 +4,7 @@ export type AnonymizeArgs = {
   names?: string[];
   customTerms?: string[];
   configCustomTerms?: string[];
+  international?: boolean;
 };
 
 export type AnonymizeResult = {
@@ -57,7 +58,7 @@ function findLiteral(text: string, needle: string, type: SpanType): Span[] {
 }
 
 export function anonymize(text: string, args: AnonymizeArgs): AnonymizeResult {
-  const spans: Span[] = [...detectAll(text)];
+  const spans: Span[] = [...detectAll(text, { international: args.international })];
 
   for (const name of args.names ?? []) {
     spans.push(...findLiteral(text, name, "NOM"));

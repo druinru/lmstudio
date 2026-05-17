@@ -10,4 +10,13 @@ export const configSchematics = createConfigSchematics()
     },
     [],
   )
+  .field(
+    "detectInternationalPhones",
+    "boolean",
+    {
+      displayName: "Detect international phone numbers",
+      hint: "When enabled, also redact +CC… style international phone numbers (any country, not just France). Off by default — French-only detection is more precise.",
+    },
+    false,
+  )
   .build();

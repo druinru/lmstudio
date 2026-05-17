@@ -31,7 +31,14 @@ const FILES = [
   "datasets/ai4privacy-400k/data/validation/fr.jsonl",
 ];
 
-type Counts = { tp: number; fp: number; fn: number };
+// Predictions and gold are counted independently so two overlapping
+// predictions on the same gold can't inflate the TP count.
+type Counts = {
+  predTotal: number;
+  predMatched: number; // predictions overlapping any gold of same type
+  goldTotal: number;
+  goldMatched: number; // golds overlapped by any prediction of same type
+};
 type LocaleStats = {
   samples: number;
   counts: Record<SpanType, Counts>;
@@ -40,7 +47,7 @@ type LocaleStats = {
 
 function newCounts(): Record<SpanType, Counts> {
   const c = {} as Record<SpanType, Counts>;
-  for (const t of EVAL_TYPES) c[t] = { tp: 0, fp: 0, fn: 0 };
+  for (const t of EVAL_TYPES) c[t] = { predTotal: 0, predMatched: 0, goldTotal: 0, goldMatched: 0 };
   return c;
 }
 
@@ -52,8 +59,10 @@ function overlap(a: { start: number; end: number }, b: { start: number; end: num
   return a.start < b.end && b.start < a.end;
 }
 
+const INTERNATIONAL = process.env.ANONYMIZE_INTL === "1";
+
 function evaluateSample(sample: Sample, counts: Record<SpanType, Counts>, outOfScope: Record<string, number>) {
-  const predicted: Span[] = detectAll(sample.source_text);
+  const predicted: Span[] = detectAll(sample.source_text, { international: INTERNATIONAL });
   const goldByType = new Map<SpanType, GoldSpan[]>();
   for (const t of EVAL_TYPES) goldByType.set(t, []);
 
@@ -66,19 +75,16 @@ function evaluateSample(sample: Sample, counts: Record<SpanType, Counts>, outOfS
     }
   }
 
-  // TP / FP from the predicted side.
   for (const p of predicted) {
     if (!EVAL_TYPES.includes(p.type)) continue;
-    const matched = goldByType.get(p.type)!.some((g) => overlap(p, g));
-    if (matched) counts[p.type].tp += 1;
-    else counts[p.type].fp += 1;
+    counts[p.type].predTotal += 1;
+    if (goldByType.get(p.type)!.some((g) => overlap(p, g))) counts[p.type].predMatched += 1;
   }
 
-  // FN from the gold side: gold spans of an eval type with no overlapping pred of same type.
   for (const t of EVAL_TYPES) {
     for (const g of goldByType.get(t)!) {
-      const found = predicted.some((p) => p.type === t && overlap(p, g));
-      if (!found) counts[t].fn += 1;
+      counts[t].goldTotal += 1;
+      if (predicted.some((p) => p.type === t && overlap(p, g))) counts[t].goldMatched += 1;
     }
   }
 }
@@ -118,32 +124,35 @@ function f1(p: number, r: number): string {
 function printMetricsTable(label: string, stats: LocaleStats) {
   console.log("");
   console.log(`${label} — ${stats.samples} samples`);
-  console.log("type    |   gold |  pred |    TP |   FP |   FN |   precision |   recall |     F1");
-  console.log("--------+--------+-------+-------+------+------+-------------+----------+--------");
+  console.log("type    |   gold |  pred |  pred_match |  gold_match |  precision |  recall  |    F1");
+  console.log("--------+--------+-------+-------------+-------------+------------+----------+--------");
   for (const t of EVAL_TYPES) {
     const c = stats.counts[t];
-    const gold = c.tp + c.fn;
-    const pred = c.tp + c.fp;
-    const precision = pred === 0 ? 0 : c.tp / pred;
-    const recall = gold === 0 ? 0 : c.tp / gold;
+    const precision = c.predTotal === 0 ? 0 : c.predMatched / c.predTotal;
+    const recall = c.goldTotal === 0 ? 0 : c.goldMatched / c.goldTotal;
     console.log(
-      `${t.padEnd(7)} | ${String(gold).padStart(6)} | ${String(pred).padStart(5)} | ` +
-        `${String(c.tp).padStart(5)} | ${String(c.fp).padStart(4)} | ${String(c.fn).padStart(4)} | ` +
-        `${pct(c.tp, pred)} | ${pct(c.tp, gold)} | ${f1(precision, recall)}`,
+      `${t.padEnd(7)} | ${String(c.goldTotal).padStart(6)} | ${String(c.predTotal).padStart(5)} | ` +
+        `${String(c.predMatched).padStart(11)} | ${String(c.goldMatched).padStart(11)} | ` +
+        `${pct(c.predMatched, c.predTotal)} | ${pct(c.goldMatched, c.goldTotal)} | ${f1(precision, recall)}`,
     );
   }
 }
 
 function printSpecificityCH(stats: LocaleStats) {
-  // For CH text, our French-specific detectors should match nothing
-  // (Swiss AVS ≠ NIR FR; +41 phones ≠ +33). Any prediction is a false
-  // positive on these types regardless of what the gold says.
+  // For CH text, French-specific detectors should match nothing (Swiss AVS
+  // ≠ NIR FR). With international phones OFF, TEL should also be silent.
+  // With international ON, TEL is allowed to fire on +41 numbers, so the
+  // metric is reported but is not "specificity" in the strict sense.
+  const types: SpanType[] = INTERNATIONAL ? ["NIR"] : ["NIR", "TEL"];
+  const label = INTERNATIONAL
+    ? "CH specificity check — NIR FR detector should stay silent on Swiss text:"
+    : "CH specificity check — French-specific detectors should be silent:";
   console.log("");
-  console.log("CH specificity check — French-specific detectors should be silent:");
+  console.log(label);
   console.log("type    | predictions | per 1k samples");
   console.log("--------+-------------+----------------");
-  for (const t of ["NIR", "TEL"] as SpanType[]) {
-    const pred = stats.counts[t].tp + stats.counts[t].fp;
+  for (const t of types) {
+    const pred = stats.counts[t].predTotal;
     const per1k = stats.samples === 0 ? 0 : (pred / stats.samples) * 1000;
     console.log(`${t.padEnd(7)} | ${String(pred).padStart(11)} | ${per1k.toFixed(2).padStart(14)}`);
   }
@@ -161,7 +170,10 @@ async function main() {
 
   console.log("");
   console.log("AI4Privacy pii-masking-400k — metrics by locale");
-  console.log("(span-overlap matching; out-of-scope labels excluded from P/R)");
+  console.log(
+    `(span-overlap matching; out-of-scope labels excluded from P/R; ` +
+      `international phones: ${INTERNATIONAL ? "ON" : "OFF"})`,
+  );
 
   printMetricsTable("FR locale (France) — primary target", byLocale.get("FR")!);
   printMetricsTable("CH locale (Suisse romande) — control", byLocale.get("CH")!);
