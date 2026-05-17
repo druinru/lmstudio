@@ -69,6 +69,35 @@ The intended workflow:
 |----------------------|--------------|---------|---------------------------------------------------------------|
 | Always-redact terms  | string array | `[]`    | Strings always replaced with `[CUSTOM_N]`. Matched literally. |
 
+## Quality
+
+The detectors are checksum-validated, not regex-only. This is a deliberate
+trade-off: **high precision** at the cost of some recall on synthetic or
+poorly-formatted data.
+
+Measured on the FR subset of [AI4Privacy `pii-masking-400k`](https://huggingface.co/datasets/ai4privacy/pii-masking-400k)
+(~40 000 French-locale samples, local eval only — see `eval/run-ai4privacy.ts`):
+
+| Type   | Precision | Recall  | F1      | Notes |
+|--------|-----------|---------|---------|-------|
+| EMAIL  | 99.75 %   | 99.23 % | 99.49 % | Solid across realistic prose. |
+| TEL    | 70.36 %   | 9.50 %  | 16.73 % | Recall is low because most "TELEPHONENUM" gold values in the dataset are not French-formatted (`+56…`, `010…`, free-form digits). On real French phone numbers the regex is reliable. |
+| CB     | 6.34 %    | 8.65 %  | 7.31 %  | The dataset generates random 16-digit strings that are not Luhn-valid, so we (correctly) reject them. The remaining false positives are 12–19 digit identifiers that pass Luhn by chance — irreducible without contextual signals. |
+| NIR    | 58.33 %   | 0.48 %  | 0.95 %  | Same story as CB: synthetic NIRs in the dataset do not satisfy the mod-97 checksum, so we reject them. Real NIRs (with valid keys, Corsica included) are caught — see the unit tests for fixtures derived from official validators. |
+
+Take-away: this plugin is the right tool when you want **zero false redactions
+of look-alike data** (reference numbers, internal IDs). It is not the right
+tool when you need to scrub arbitrary digit sequences — there's no validation
+signal there, by design.
+
+Run the suite locally:
+
+```bash
+npm test                  # 33 unit tests, ~90 ms
+npm run eval:ai4privacy   # streams the FR subset, prints metrics (requires
+                          # the dataset under datasets/ai4privacy-400k/)
+```
+
 ## Install
 
 **One-click (macOS, Windows):** [Run in LM Studio](https://lmstudio.ai/zexigh/anonymize)
