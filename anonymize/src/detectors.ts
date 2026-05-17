@@ -1,4 +1,15 @@
-export type SpanType = "CB" | "NIR" | "IBAN" | "TEL" | "EMAIL" | "NOM" | "CUSTOM";
+export type SpanType =
+  | "CB"
+  | "NIR"
+  | "IBAN"
+  | "TEL"
+  | "EMAIL"
+  | "NOM"
+  | "CUSTOM"
+  // Model-only span types (produced by piiModel.ts when enabled).
+  | "ADDRESS"
+  | "DATE"
+  | "IDDOC";
 
 export type Span = {
   start: number;

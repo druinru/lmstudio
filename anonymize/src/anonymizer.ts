@@ -5,6 +5,9 @@ export type AnonymizeArgs = {
   customTerms?: string[];
   configCustomTerms?: string[];
   international?: boolean;
+  // Pre-computed spans from the optional ML model (see piiModel.ts).
+  // Kept out of `anonymize` itself so this primitive stays synchronous.
+  modelSpans?: Span[];
 };
 
 export type AnonymizeResult = {
@@ -20,7 +23,7 @@ function escapeRegex(s: string): string {
 // If the input already contains literal pseudonyms (e.g. re-processing an
 // already-redacted document), find the highest index per type so we can
 // start our own counters past them and avoid output collisions.
-const PSEUDO_LIKE = /\[(EMAIL|TEL|CB|NIR|IBAN|NOM|CUSTOM)_(\d+)\]/g;
+const PSEUDO_LIKE = /\[(EMAIL|TEL|CB|NIR|IBAN|NOM|CUSTOM|ADDRESS|DATE|IDDOC)_(\d+)\]/g;
 
 function findExistingPseudoMax(text: string): Record<string, number> {
   const max: Record<string, number> = {};
@@ -54,6 +57,15 @@ function normalizeValue(type: SpanType, value: string): string {
       return value.toLowerCase();
     case "NOM":
       return value.toLocaleLowerCase("fr");
+    case "ADDRESS":
+      // Collapse internal whitespace and case so "12 Rue X" ≡ "12 rue x".
+      return value.replace(/\s+/g, " ").trim().toLocaleLowerCase("fr");
+    case "IDDOC":
+      return value.replace(/\s+/g, "").toUpperCase();
+    case "DATE":
+      // Date formats are too varied to normalize safely without a parser.
+      // Two textual writings of the same date stay distinct pseudonyms.
+      return value.trim();
     default:
       return value;
   }
@@ -78,7 +90,13 @@ function findLiteral(text: string, needle: string, type: SpanType, caseInsensiti
 }
 
 export function anonymize(text: string, args: AnonymizeArgs): AnonymizeResult {
+  // Insertion order matters: dedupeSpans is stable on length ties, so spans
+  // pushed first win equal-length collisions. We put validated regex spans
+  // first (Luhn / mod-97 checks beat probabilistic ML), then model spans,
+  // then caller-provided names and customs.
   const spans: Span[] = [...detectAll(text, { international: args.international })];
+
+  if (args.modelSpans) spans.push(...args.modelSpans);
 
   for (const name of args.names ?? []) {
     spans.push(...findLiteral(text, name, "NOM", true));

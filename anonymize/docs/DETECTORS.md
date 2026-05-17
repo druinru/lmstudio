@@ -162,6 +162,39 @@ Length is constrained to 15–34 characters (the IBAN spec range).
 `"FR1420041010050500013M02606"`, `"fr14 2004 1010 0505 0001 3M02 606"`
 and any other formatting variant share `[IBAN_1]`.
 
+## Optional: ML model layer
+
+When the operator enables `detectPiiWithModel`, the plugin runs a second
+detection pass via `src/piiModel.ts`. Model:
+[`onnx-community/multilang-pii-ner-ONNX`](https://huggingface.co/onnx-community/multilang-pii-ner-ONNX)
+(xlm-roberta-base fine-tuned on AI4Privacy CoNLL, F1 0.99,
+EN/DE/IT/FR native). Loaded lazily via `@huggingface/transformers` in
+Node runtime (first call downloads ~280 MB to the HF cache).
+
+The model output (AI4Privacy labels) is mapped to our `SpanType`s and
+filtered by the four sub-flags:
+
+| Sub-flag | Model labels picked up | Emits |
+|---|---|---|
+| `modelDetectNames` | GIVENNAME, SURNAME | `[NOM_N]` |
+| `modelDetectAddresses` | STREET, CITY, STATE, COUNTRY, BUILDINGNUM, ZIPCODE | `[ADDRESS_N]` |
+| `modelDetectDates` | DATE, TIME | `[DATE_N]` |
+| `modelDetectIdDocs` | PASSPORTNUM, DRIVERLICENSENUM, IDCARDNUM | `[IDDOC_N]` |
+
+All other model labels are dropped — EMAIL/TELEPHONENUM/ACCOUNTNUM are
+intentionally ignored because the validated regex detectors are more
+precise on the structured types (a Luhn-validated 16-digit run is
+authoritative; a NER probability is not).
+
+The model spans are merged into `anonymizer.ts` via the `modelSpans`
+field of `AnonymizeArgs`. Insertion order keeps regex spans winning on
+identical-length ties (see [DESIGN.md dedup priority](DESIGN.md#dedup-priority)).
+
+Confidence floor: default 0.5. Adjustable via the `threshold` field of
+`PiiModelOptions`; not exposed as a plugin config field yet (the
+default behaves well on AI4Privacy FR; revisit if a real deployment
+needs tuning).
+
 ## What is *not* a detector
 
 Names (`NOM`) and arbitrary strings (`CUSTOM`) are not detected — they

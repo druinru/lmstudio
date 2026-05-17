@@ -2,11 +2,19 @@ import { tool, text, type ToolsProviderController } from "@lmstudio/sdk";
 import { z } from "zod";
 import { configSchematics } from "./configSchematics";
 import { anonymize } from "./anonymizer";
+import { detectWithModel, type PiiModelOptions } from "./piiModel";
 
 export async function toolsProvider(ctl: ToolsProviderController) {
   const config = ctl.getPluginConfig(configSchematics);
   const configCustomTerms = config.get("alwaysRedact");
   const international = config.get("detectInternationalPhones");
+  const useModel = config.get("detectPiiWithModel");
+  const modelOptions: PiiModelOptions = {
+    detectNames: config.get("modelDetectNames"),
+    detectAddresses: config.get("modelDetectAddresses"),
+    detectDates: config.get("modelDetectDates"),
+    detectIdDocs: config.get("modelDetectIdDocs"),
+  };
 
   const anonymizeText = tool({
     name: "anonymize_text",
@@ -20,15 +28,21 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         • French phone numbers (0X XX XX XX XX, +33 X XX XX XX XX, 0033…)
         • Email addresses
 
-      The tool DOES NOT detect names. You (the model) must identify any personal
-      names in the text and pass them in \`names\`. Pass full names like
-      "Jean Dupont", not just first names, to avoid false matches against common
-      words. You can also pass arbitrary strings to redact via \`custom_terms\`
-      (e.g. company names, addresses, project codenames).
+      When the host operator enables it, an ML model additionally detects
+      names, addresses, dates, and ID-document numbers (configurable per
+      category). Regex+checksum results stay authoritative on overlaps.
+
+      The tool DOES NOT detect names without the ML option. You (the model)
+      should identify any personal names in the text and pass them in
+      \`names\`. Pass full names like "Jean Dupont", not just first names, to
+      avoid false matches against common words. You can also pass arbitrary
+      strings to redact via \`custom_terms\` (e.g. company names, addresses,
+      project codenames).
 
       Replacement uses STABLE TYPED PSEUDONYMS:
         \`[NOM_1]\`, \`[CB_1]\`, \`[NIR_1]\`, \`[IBAN_1]\`, \`[TEL_1]\`,
-        \`[EMAIL_1]\`, \`[CUSTOM_1]\`, …
+        \`[EMAIL_1]\`, \`[CUSTOM_1]\`, \`[ADDRESS_1]\`, \`[DATE_1]\`,
+        \`[IDDOC_1]\`…
       Same value → same pseudonym throughout the text, so coreference is
       preserved (e.g. "Jean … Jean" both become "[NOM_1]"). The response
       includes a \`mapping\` from pseudonym to original value.
@@ -48,14 +62,28 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         "Include the pseudonym → original value mapping in the response. Default true.",
       ),
     },
-    implementation: (args, ctx) => {
+    implementation: async (args, ctx) => {
       const t0 = Date.now();
       ctx.status(`Anonymizing ${args.text.length} chars…`);
+
+      let modelSpans;
+      if (useModel) {
+        ctx.status("Loading PII model…");
+        try {
+          modelSpans = await detectWithModel(args.text, modelOptions);
+        } catch (err) {
+          // Don't fail the redaction if the model can't load — fall back to
+          // regex-only and let the caller see the warning in ctx.status.
+          ctx.status(`Model unavailable, falling back to regex: ${(err as Error).message}`);
+        }
+      }
+
       const result = anonymize(args.text, {
         names: args.names,
         customTerms: args.custom_terms,
         configCustomTerms,
         international,
+        modelSpans,
       });
       const totalRedactions = Object.values(result.counts).reduce((s, n) => s + n, 0);
       ctx.status(

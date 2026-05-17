@@ -188,3 +188,66 @@ test("anonymize: handles accented names", () => {
   assert.equal(r.counts.NOM, 2);
   assert.match(r.anonymized, /\[NOM_1\] et \[NOM_2\] vont à Paris\./);
 });
+
+test("anonymize: modelSpans injected — new ADDRESS / DATE / IDDOC types", () => {
+  // Simulate output from piiModel.ts without loading the actual model.
+  const text = "Né le 12/03/1990 au 4 rue de Paris. Passeport: 12AB34567.";
+  const modelSpans = [
+    { start: 6, end: 16, type: "DATE" as const, value: "12/03/1990" },
+    { start: 20, end: 34, type: "ADDRESS" as const, value: "4 rue de Paris" },
+    { start: 47, end: 56, type: "IDDOC" as const, value: "12AB34567" },
+  ];
+  const r = anonymize(text, { modelSpans });
+  assert.equal(r.counts.DATE, 1);
+  assert.equal(r.counts.ADDRESS, 1);
+  assert.equal(r.counts.IDDOC, 1);
+  assert.match(r.anonymized, /\[DATE_1\]/);
+  assert.match(r.anonymized, /\[ADDRESS_1\]/);
+  assert.match(r.anonymized, /\[IDDOC_1\]/);
+});
+
+test("anonymize: regex span wins over overlapping model span (same length)", () => {
+  // Regex detects "alice@ex.com" as EMAIL; model also flags the same span as
+  // EMAIL or similar. Insertion order puts regex first → it wins on ties.
+  const text = "Contact: alice@ex.com";
+  const emailRegexSpan = "alice@ex.com";
+  const modelSpans = [
+    {
+      start: text.indexOf(emailRegexSpan),
+      end: text.indexOf(emailRegexSpan) + emailRegexSpan.length,
+      // Model trying to override with a different type — must lose.
+      type: "NOM" as const,
+      value: emailRegexSpan,
+    },
+  ];
+  const r = anonymize(text, { modelSpans });
+  assert.equal(r.counts.EMAIL, 1);
+  assert.equal(r.counts.NOM, undefined, "model NOM must not override regex EMAIL");
+});
+
+test("anonymize: model ADDRESS coreference is case + whitespace insensitive", () => {
+  const text = "Adresse: 4 Rue De Paris. Aussi: 4 rue de paris.";
+  const modelSpans = [
+    { start: 9, end: 23, type: "ADDRESS" as const, value: "4 Rue De Paris" },
+    { start: 32, end: 46, type: "ADDRESS" as const, value: "4 rue de paris" },
+  ];
+  const r = anonymize(text, { modelSpans });
+  assert.equal(r.counts.ADDRESS, 1, "both writings collapse to one pseudonym");
+});
+
+test("anonymize: pre-existing [ADDRESS_N] / [DATE_N] literals offset counters", () => {
+  // Verifies the extended PSEUDO_LIKE regex picks up the new types too.
+  const text = "Voir [ADDRESS_3] et [DATE_2].";
+  const modelSpans = [
+    { start: text.length, end: text.length, type: "ADDRESS" as const, value: "x" },
+  ];
+  // No actual new spans — just check PSEUDO_LIKE scans the new types so a
+  // future redaction would start at 4 / 3 respectively. We probe via a
+  // contrived span at end-of-text.
+  const r = anonymize(text + "12 rue X", {
+    modelSpans: [
+      { start: text.length, end: text.length + 8, type: "ADDRESS" as const, value: "12 rue X" },
+    ],
+  });
+  assert.equal(r.mapping["[ADDRESS_4]"], "12 rue X");
+});

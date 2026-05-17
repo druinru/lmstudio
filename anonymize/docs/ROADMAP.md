@@ -25,6 +25,18 @@ Known limitations and likely future work, ordered by current priority.
 - ✅ Phone-format value normalisation completeness. `+33(0)6…` business
   notation is now matched by the regex and collapses to the same
   pseudonym as `06…` and `+33 6…`.
+- ✅ Optional ML model layer behind `detectPiiWithModel`. Uses
+  `onnx-community/multilang-pii-ner-ONNX` (xlm-roberta-base, F1 0.99 on
+  AI4Privacy CoNLL — EN/DE/IT/FR natively). Loaded lazily via
+  `@huggingface/transformers` in Node runtime; first call downloads
+  ~280 MB of weights. Four sub-flags select which categories the model
+  emits: names, addresses, dates, ID documents. New `SpanType`s:
+  `ADDRESS`, `DATE`, `IDDOC`. Regex+checksum spans stay authoritative
+  on overlap (insertion order: regex → model → names → customs, then
+  longest-wins stable dedup). The `anonymize` primitive stays
+  synchronous; only `toolsProvider.implementation` is async (it was
+  already). Model failures fall back gracefully to regex-only via a
+  try/catch in the tool implementation.
 
 ## Closed without code change
 

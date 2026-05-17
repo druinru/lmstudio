@@ -8,11 +8,13 @@
     "push": "lms push",
     "test": "node --import tsx --test 'src/**/*.test.ts'",
     "eval:ai4privacy": "node --import tsx eval/run-ai4privacy.ts",
-    "eval:inspect-tel": "node --import tsx eval/inspect-tel-fp.ts"
+    "eval:inspect-tel": "node --import tsx eval/inspect-tel-fp.ts",
+    "demo": "node --import tsx eval/demo.ts"
   },
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "@huggingface/transformers": "^4.2.0",
     "@lmstudio/sdk": "^1.5.0",
     "zod": "3.25.76"
   },

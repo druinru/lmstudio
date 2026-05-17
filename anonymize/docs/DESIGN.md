@@ -48,15 +48,18 @@ Pseudonym lookup uses a **normalised** form of the value
 (`normalizeValue`), so different writings of the same logical value
 collapse to a single pseudonym:
 
-| Type   | Normalisation |
-|--------|---------------|
-| TEL    | strip `(0)`, then ` .-`; rewrite `+33`/`0033` prefix → `0` |
-| CB     | strip ` -` |
-| IBAN   | strip whitespace, uppercase |
-| NIR    | strip whitespace, uppercase (preserves `2A`/`2B`) |
-| EMAIL  | lowercase |
-| NOM    | lowercase (locale-aware fr) — `"Jean"` and `"JEAN"` share `[NOM_1]` |
-| CUSTOM | identity (case-sensitive — the caller picks the exact form) |
+| Type    | Normalisation |
+|---------|---------------|
+| TEL     | strip `(0)`, then ` .-`; rewrite `+33`/`0033` prefix → `0` |
+| CB      | strip ` -` |
+| IBAN    | strip whitespace, uppercase |
+| NIR     | strip whitespace, uppercase (preserves `2A`/`2B`) |
+| EMAIL   | lowercase |
+| NOM     | lowercase (locale-aware fr) — `"Jean"` and `"JEAN"` share `[NOM_1]` |
+| CUSTOM  | identity (case-sensitive — the caller picks the exact form) |
+| ADDRESS | collapse whitespace, lowercase (locale-aware fr) — model only |
+| IDDOC   | strip whitespace, uppercase — model only |
+| DATE    | trim only — date formats too varied to safely normalise without a parser; model only |
 
 The `mapping` returned to the caller preserves the **first textual form
 seen** for each pseudonym — that's the form a human reading the output
@@ -96,14 +99,22 @@ order — which determines who wins on identical-span ties.
 Insertion order in `anonymizer.ts`:
 
 1. `detectAll` results (EMAIL, IBAN, TEL, NIR, CB — in that order)
-2. `NOM` matches from caller-provided names
-3. `CUSTOM` matches from per-call and config custom terms
+2. Optional `modelSpans` from the ML layer (NOM, ADDRESS, DATE, IDDOC —
+   see [DETECTORS.md § Optional ML model](DETECTORS.md#optional-ml-model-layer))
+3. `NOM` matches from caller-provided names
+4. `CUSTOM` matches from per-call and config custom terms
 
 This means: when a phone-number string is also passed as a custom term,
 the detector wins (correct: it has type information). When the model
 passes both "Jean" and "Jean Dupont" as names, the compound wins on
 overlapping ranges and the bare "Jean" still wins on its own
 occurrences. There is a regression test for each of these.
+
+When the ML layer is enabled and emits a span overlapping a regex span
+of the same length, the regex span wins because it was inserted first.
+This is intentional: validated checksums beat probabilistic NER. A
+regression test (`regex span wins over overlapping model span`) locks
+this in.
 
 ## Boundary discipline
 
