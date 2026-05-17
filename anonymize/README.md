@@ -112,6 +112,11 @@ lms dev -i
 
 **After install:** in any chat, click the **tools** button and enable `anonymize`.
 
+## For contributors
+
+See [`docs/`](docs/) for design notes, per-detector algorithms, evaluation
+methodology, dataset licensing, and the roadmap.
+
 ## License
 
 MIT
