@@ -145,6 +145,20 @@ test("detectAll: phone regex does not match inside a longer digit run", () => {
   assert.equal(tels.length, 0, "no TEL inside long digit identifiers");
 });
 
+test("detectAll: phone regex does not match inside a dot-separated AVS / identifier", () => {
+  // Regression: TEL_RE matched "0405.6369.62" inside the Swiss AVS
+  // "756.0405.6369.62" because the leading `.` separator slipped past
+  // the original `(?<!\d)` boundary.
+  for (const ctx of [
+    "AVS: 756.0405.6369.62",
+    "Réf interne 123.0612345678.456",
+    "ID L1506614655112",
+  ]) {
+    const tels = detectAll(ctx).filter((s) => s.type === "TEL");
+    assert.equal(tels.length, 0, `no spurious TEL in: ${ctx}`);
+  }
+});
+
 test("detectAll: phone still matches when adjacent to non-digit punctuation", () => {
   for (const ctx of [
     "Tel:0612345678,",

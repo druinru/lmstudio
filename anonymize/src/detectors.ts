@@ -60,7 +60,13 @@ export function ibanCheck(raw: string): boolean {
 const CC_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
 const NIR_RE = /\b([12][ ]?\d{2}[ ]?\d{2}[ ]?(?:\d{2}|2[AB])[ ]?\d{3}[ ]?\d{3})[ ]?(\d{2})\b/gi;
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/gi;
-const TEL_RE = /(?<!\d)(?:(?:\+33|0033)[ .-]?[1-9](?:[ .-]?\d{2}){4}|0[1-9](?:[ .-]?\d{2}){4})(?!\d)/g;
+// Left boundary: not preceded by digit/dot/dash, so the AVS-like
+// "756.0405.6369.62" can't be sliced into a phantom phone "0405.6369.62".
+// Right boundary: rejects when followed by [./-]?digit, so a phone written
+// at the end of a sentence (".") is still matched, but a longer dot- or
+// dash-separated identifier (".99", "-99") correctly disqualifies the
+// candidate. Space remains a legitimate edge character.
+const TEL_RE = /(?<![\d.\-])(?:(?:\+33|0033)[ .-]?[1-9](?:[ .-]?\d{2}){4}|0[1-9](?:[ .-]?\d{2}){4})(?![.\-]?\d)/g;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 
 export function detectAll(text: string): Span[] {

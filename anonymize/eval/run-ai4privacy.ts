@@ -32,11 +32,20 @@ const FILES = [
 ];
 
 type Counts = { tp: number; fp: number; fn: number };
+type LocaleStats = {
+  samples: number;
+  counts: Record<SpanType, Counts>;
+  outOfScope: Record<string, number>;
+};
 
 function newCounts(): Record<SpanType, Counts> {
   const c = {} as Record<SpanType, Counts>;
   for (const t of EVAL_TYPES) c[t] = { tp: 0, fp: 0, fn: 0 };
   return c;
+}
+
+function newLocaleStats(): LocaleStats {
+  return { samples: 0, counts: newCounts(), outOfScope: {} };
 }
 
 function overlap(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
@@ -74,25 +83,26 @@ function evaluateSample(sample: Sample, counts: Record<SpanType, Counts>, outOfS
   }
 }
 
-async function processFile(path: string, counts: Record<SpanType, Counts>, outOfScope: Record<string, number>) {
+async function processFile(path: string, byLocale: Map<string, LocaleStats>) {
   if (!existsSync(path)) {
     console.error(`Missing file: ${path}`);
     console.error("Run the AI4Privacy download first (see README). Skipping.");
-    return 0;
+    return;
   }
   let total = 0;
-  let frCount = 0;
+  let kept = 0;
   const rl = createInterface({ input: createReadStream(path, { encoding: "utf-8" }), crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line) continue;
     total += 1;
     const sample = JSON.parse(line) as Sample;
-    if (sample.locale !== "FR") continue;
-    frCount += 1;
-    evaluateSample(sample, counts, outOfScope);
+    if (!byLocale.has(sample.locale)) continue;
+    const stats = byLocale.get(sample.locale)!;
+    stats.samples += 1;
+    kept += 1;
+    evaluateSample(sample, stats.counts, stats.outOfScope);
   }
-  console.error(`  ${path}: ${frCount}/${total} FR samples evaluated`);
-  return frCount;
+  console.error(`  ${path}: ${kept}/${total} samples evaluated`);
 }
 
 function pct(n: number, d: number): string {
@@ -105,24 +115,13 @@ function f1(p: number, r: number): string {
   return (((2 * p * r) / (p + r)) * 100).toFixed(2).padStart(5, " ") + "%";
 }
 
-async function main() {
-  const counts = newCounts();
-  const outOfScope: Record<string, number> = {};
-  let totalFr = 0;
-
-  console.error("Evaluating on FR-locale samples…");
-  for (const f of FILES) {
-    totalFr += await processFile(f, counts, outOfScope);
-  }
-
+function printMetricsTable(label: string, stats: LocaleStats) {
   console.log("");
-  console.log(`AI4Privacy pii-masking-400k — FR locale, ${totalFr} samples`);
-  console.log("(metrics are span-overlap based; out-of-scope labels excluded from P/R)");
-  console.log("");
+  console.log(`${label} — ${stats.samples} samples`);
   console.log("type    |   gold |  pred |    TP |   FP |   FN |   precision |   recall |     F1");
   console.log("--------+--------+-------+-------+------+------+-------------+----------+--------");
   for (const t of EVAL_TYPES) {
-    const c = counts[t];
+    const c = stats.counts[t];
     const gold = c.tp + c.fn;
     const pred = c.tp + c.fp;
     const precision = pred === 0 ? 0 : c.tp / pred;
@@ -133,10 +132,44 @@ async function main() {
         `${pct(c.tp, pred)} | ${pct(c.tp, gold)} | ${f1(precision, recall)}`,
     );
   }
+}
+
+function printSpecificityCH(stats: LocaleStats) {
+  // For CH text, our French-specific detectors should match nothing
+  // (Swiss AVS ≠ NIR FR; +41 phones ≠ +33). Any prediction is a false
+  // positive on these types regardless of what the gold says.
+  console.log("");
+  console.log("CH specificity check — French-specific detectors should be silent:");
+  console.log("type    | predictions | per 1k samples");
+  console.log("--------+-------------+----------------");
+  for (const t of ["NIR", "TEL"] as SpanType[]) {
+    const pred = stats.counts[t].tp + stats.counts[t].fp;
+    const per1k = stats.samples === 0 ? 0 : (pred / stats.samples) * 1000;
+    console.log(`${t.padEnd(7)} | ${String(pred).padStart(11)} | ${per1k.toFixed(2).padStart(14)}`);
+  }
+}
+
+async function main() {
+  const byLocale = new Map<string, LocaleStats>();
+  byLocale.set("FR", newLocaleStats());
+  byLocale.set("CH", newLocaleStats());
+
+  console.error("Streaming AI4Privacy FR + CH samples…");
+  for (const f of FILES) {
+    await processFile(f, byLocale);
+  }
 
   console.log("");
-  console.log("Out-of-scope gold labels (entities we don't claim to detect):");
-  const sorted = Object.entries(outOfScope).sort((a, b) => b[1] - a[1]);
+  console.log("AI4Privacy pii-masking-400k — metrics by locale");
+  console.log("(span-overlap matching; out-of-scope labels excluded from P/R)");
+
+  printMetricsTable("FR locale (France) — primary target", byLocale.get("FR")!);
+  printMetricsTable("CH locale (Suisse romande) — control", byLocale.get("CH")!);
+  printSpecificityCH(byLocale.get("CH")!);
+
+  console.log("");
+  console.log("FR out-of-scope gold labels (entities we don't claim to detect):");
+  const sorted = Object.entries(byLocale.get("FR")!.outOfScope).sort((a, b) => b[1] - a[1]);
   for (const [label, n] of sorted.slice(0, 15)) {
     console.log(`  ${label.padEnd(20)} ${String(n).padStart(6)}`);
   }
