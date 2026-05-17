@@ -29,8 +29,9 @@ trailing-dot edge cases, or quoted local parts. In practice this catches
 
 Two alternatives:
 
-- International form: `+33` or `0033` prefix, then a 9-digit national
-  number starting with a non-zero leading digit (mobile or landline).
+- International form: `+33` or `0033` prefix, optional `(0)` between
+  country code and national number (business notation), then a 9-digit
+  national number starting with a non-zero leading digit.
 - Domestic form: `0[1-9]` prefix followed by 4 groups of 2 digits.
 
 Both accept optional ` `, `.`, or `-` between groups. The
@@ -60,9 +61,10 @@ single span.
 
 **Other out-of-scope:** premium numbers (`08…`), short numbers (`3…`).
 
-**Coreference:** `normalizeValue` strips separators and rewrites the
-prefix to `0`, so `"06 12 34 56 78"` and `"+33 6 12 34 56 78"` collapse
-to `0612345678` and share `[TEL_1]`.
+**Coreference:** `normalizeValue` strips `(0)`, strips separators, and
+rewrites the international prefix to `0`. So `"06 12 34 56 78"`,
+`"+33 6 12 34 56 78"`, and `"+33 (0)6 12 34 56 78"` all collapse to
+`0612345678` and share `[TEL_1]`.
 
 ## CB (credit / debit card numbers, Luhn-validated)
 
@@ -171,4 +173,7 @@ new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu")
 ```
 
 This is what makes `"Jean"` not match inside `"Jeanne"` or
-`"majeurement"`. The match is case-sensitive — see [ROADMAP.md].
+`"majeurement"`. Names (`NOM`) are matched case-insensitively
+(`"JEAN DUPONT"` and `"jean dupont"` both match `"Jean Dupont"`).
+Custom terms (`CUSTOM`) stay case-sensitive — the caller picked an
+exact form, we respect it.

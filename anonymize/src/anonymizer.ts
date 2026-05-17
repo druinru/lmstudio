@@ -37,7 +37,9 @@ function findExistingPseudoMax(text: string): Record<string, number> {
 function normalizeValue(type: SpanType, value: string): string {
   switch (type) {
     case "TEL": {
-      let v = value.replace(/[ .\-]/g, "");
+      // Strip the optional "(0)" first, then separators, then collapse
+      // the international prefix so all FR variants share one pseudonym.
+      let v = value.replace(/\(0\)/g, "").replace(/[ .\-]/g, "");
       if (v.startsWith("+33")) v = "0" + v.slice(3);
       else if (v.startsWith("0033")) v = "0" + v.slice(4);
       return v;

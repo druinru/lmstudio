@@ -16,51 +16,51 @@ Known limitations and likely future work, ordered by current priority.
   cards. Precision 6.34 % → 12.69 % on AI4Privacy FR; the residual
   ceiling is irreducible Luhn collisions on long synthetic identifiers
   that happen to start with `4`, `5`, or `6`.
+- ✅ Names matched case-insensitively (NOM only; CUSTOM stays literal
+  by design). "Jean Dupont", "JEAN DUPONT" and "jean dupont" share one
+  pseudonym. Word-boundary discipline preserved.
+- ✅ Pre-existing `[TYPE_N]` literals in input no longer collide with
+  output. Counters offset past the highest existing index per type.
+  Re-processing an already-partly-redacted document is now safe.
+- ✅ Phone-format value normalisation completeness. `+33(0)6…` business
+  notation is now matched by the regex and collapses to the same
+  pseudonym as `06…` and `+33 6…`.
+
+## Closed without code change
+
+### NIR Corsica position validation
+
+Originally listed as defence-in-depth: tighten `nirChecksum` to reject
+`2A`/`2B` outside the department slot. Re-examining the code, the
+position is already enforced by the regex
+`^[12]\d{4}(?:\d{2}|2[AB])\d{6}$/i` that runs at the top of
+`nirChecksum`. A letter anywhere else fails that test before the
+substitution runs. Test fixtures (`28X0478342163`, `289042a342163`,
+etc.) confirm the current behaviour. Closed — already correct.
 
 ## On the backlog
 
-### 2. Names: case-insensitive matching
-
-Today `findLiteral` is case-sensitive: if the model passes
-`"Jean Dupont"` and the text says `"JEAN DUPONT"` (header of a
-contract, all-caps email signature), zero match. Fix: case-fold both
-sides via `String.localeCompare` or `toLocaleLowerCase("fr")`, and
-dedupe normalised values for pseudonym keying. Risk: false matches on
-common-word names (`"pierre"` the material vs `Pierre` the person) —
-mitigate by requiring length ≥ 2 in the schema, which is already
-documented but not enforced.
-
-### 3. Pseudonym collision with literal `[TYPE_N]`
-
-If input text already contains `[NOM_1]` (e.g. re-processing an
-already-redacted document), it mixes with our output. Mitigations:
-
-- Detect literal pseudonym patterns in the input and refuse / warn.
-- Switch to a less-likely sentinel (`⟦NOM_1⟧`, `__NOM_1__`).
-
-Likely fix: the second, behind a config flag for one release to let
-downstream consumers update their parsers.
-
-### 4. Phone-format value normalisation completeness
-
-`normalizeValue` for TEL rewrites `+33`/`0033` to `0`. It does not
-handle the (rarer) shortened forms `+33(0)6…` or extended forms
-`33-6-12…` without `+`. Worth handling once we tackle (2).
-
-### 5. NIR Corsica position validation
-
-`NIR_RE` accepts `2A`/`2B` at the department slot only — good. But
-`nirChecksum` accepts them anywhere via `/2A/i` and `/2B/i` replace.
-Tighten to a positional check so a malformed-but-letter-containing NIR
-that slipped past the regex (shouldn't happen, but defence in depth)
-would still fail. Cosmetic; low priority.
-
-### 6. EMAIL: IDN and quoted local parts
+### EMAIL: IDN and quoted local parts
 
 We don't support Internationalised Domain Names or quoted local parts.
 A real concern only when actual French text contains addresses like
 `"de Lévis"@example.fr` or `naïveté@académie.fr`. Plausible but rare.
 Wait for a real user request before touching the regex.
+
+### Stable pseudonyms across calls
+
+Today a pseudonym is only stable within one call. If a caller wants the
+same person to keep the same `[NOM_X]` across multiple `anonymize_text`
+calls in a session, they have to build that mapping themselves. A
+config-level "session" would require state, which conflicts with the
+plugin's stateless design. Open question, low priority.
+
+### Extended international forms without `+`
+
+`+33` and `0033` are accepted; bare `33 6 12…` without either prefix
+is not. Adding it would require either a country-specific entry point
+or a permissive match like `\b33[ .-]?[1-9](?:[ .-]?\d{2}){4}` which
+would over-match. Wait for a real instance before deciding.
 
 ## Not on the roadmap (explicit non-goals)
 

@@ -50,12 +50,13 @@ collapse to a single pseudonym:
 
 | Type   | Normalisation |
 |--------|---------------|
-| TEL    | strip ` .-`; rewrite `+33`/`0033` prefix → `0` |
+| TEL    | strip `(0)`, then ` .-`; rewrite `+33`/`0033` prefix → `0` |
 | CB     | strip ` -` |
 | IBAN   | strip whitespace, uppercase |
 | NIR    | strip whitespace, uppercase (preserves `2A`/`2B`) |
 | EMAIL  | lowercase |
-| NOM/CUSTOM | identity (case-sensitive) |
+| NOM    | lowercase (locale-aware fr) — `"Jean"` and `"JEAN"` share `[NOM_1]` |
+| CUSTOM | identity (case-sensitive — the caller picks the exact form) |
 
 The `mapping` returned to the caller preserves the **first textual form
 seen** for each pseudonym — that's the form a human reading the output
@@ -125,7 +126,8 @@ counts up from 1 per type, in **reading order** within the input. The
 square-bracket form was chosen because it survives most downstream
 formatters (Markdown, HTML, JSON string) without escaping.
 
-Known limitation: if the input text already contains a literal `[NOM_1]`
-(e.g. re-processing an already-redacted document), it will mix with the
-output. We may switch to a less-likely sentinel (`⟦NOM_1⟧`) later — see
-[ROADMAP.md](ROADMAP.md).
+When the input text already contains literal `[TYPE_N]` patterns
+(e.g. re-processing an already-redacted document), `anonymize` scans
+for them and starts its own counters past the highest existing index
+per type. Existing literals are preserved verbatim; only newly-
+generated pseudonyms appear in the returned mapping.

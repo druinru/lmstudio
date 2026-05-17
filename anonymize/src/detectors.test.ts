@@ -96,6 +96,9 @@ test("detectAll: French phone formats", () => {
     "+33 6 12 34 56 78",
     "+33612345678",
     "0033 6 12 34 56 78",
+    "+33 (0)6 12 34 56 78",
+    "+33(0)612345678",
+    "0033 (0) 6 12 34 56 78",
   ];
   for (const variant of cases) {
     const spans = detectAll(`Appelle-moi au ${variant}.`);

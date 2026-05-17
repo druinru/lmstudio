@@ -71,11 +71,14 @@ const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b
 // at the end of a sentence (".") is still matched, but a longer dot- or
 // dash-separated identifier (".99", "-99") correctly disqualifies the
 // candidate. Space remains a legitimate edge character.
-const TEL_RE = /(?<![\d.\-])(?:(?:\+33|0033)[ .-]?[1-9](?:[ .-]?\d{2}){4}|0[1-9](?:[ .-]?\d{2}){4})(?![.\-]?\d)/g;
+// The optional `(0)` between country code and national number is common in
+// business notation ("+33 (0)6 12 34 56 78"); we accept it here and strip it
+// in normalizeValue so it shares the pseudonym of "06 12 34 56 78".
+const TEL_RE = /(?<![\d.\-])(?:(?:\+33|0033)[ .-]?(?:\(0\)[ .-]?)?[1-9](?:[ .-]?\d{2}){4}|0[1-9](?:[ .-]?\d{2}){4})(?![.\-]?\d)/g;
 // International phones, E.164-ish: + then 1-3 digit country code then a
 // national number of 7 to 14 digits with optional .-space separators.
 // Same boundary rules as TEL_RE to avoid slicing inside longer identifiers.
-const INT_TEL_RE = /(?<![\d.\-])\+[1-9]\d{0,2}[ .-]?\d(?:[ .-]?\d){6,13}(?![.\-]?\d)/g;
+const INT_TEL_RE = /(?<![\d.\-])\+[1-9]\d{0,2}[ .-]?(?:\(0\)[ .-]?)?\d(?:[ .-]?\d){6,13}(?![.\-]?\d)/g;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 
 export type DetectOptions = { international?: boolean };

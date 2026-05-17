@@ -22,13 +22,12 @@ test("anonymize: stable pseudonyms within a call", () => {
 });
 
 test("anonymize: coreference across phone formats", () => {
-  // +33 and 0 prefix should share a pseudonym after normalization.
-  const text = "Appelle au 06 12 34 56 78 ou au +33 6 12 34 56 78.";
+  // +33, +33(0), and 0-prefix should all share a pseudonym after normalization.
+  const text = "Appelle au 06 12 34 56 78, +33 6 12 34 56 78 ou +33 (0)6 12 34 56 78.";
   const r = anonymize(text, {});
-  assert.equal(r.counts.TEL, 1, "both phone forms collapse to one pseudo");
-  // Mapping keeps the first textual occurrence.
+  assert.equal(r.counts.TEL, 1, "all three phone forms collapse to one pseudo");
   assert.equal(r.mapping["[TEL_1]"], "06 12 34 56 78");
-  assert.equal(r.anonymized, "Appelle au [TEL_1] ou au [TEL_1].");
+  assert.equal(r.anonymized, "Appelle au [TEL_1], [TEL_1] ou [TEL_1].");
 });
 
 test("anonymize: coreference across IBAN case and spacing", () => {
