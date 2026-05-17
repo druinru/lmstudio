@@ -69,21 +69,40 @@ to `0612345678` and share `[TEL_1]`.
 Regex:
 
 ```
-/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g
+/(?<!\d)[3-6](?:[ -]?\d){12,18}(?!\d)/g
 ```
 
-Then `luhn(digits)` on the cleaned (separator-stripped) match. The Luhn
+A leading `[3-6]` restricts the match to known Issuer Identification
+Number ranges:
+
+| Prefix | Brand |
+|--------|-------|
+| 4      | Visa |
+| 5      | Mastercard |
+| 34, 37 | American Express |
+| 30, 36, 38 | Diners Club |
+| 6011, 65, 644–649 | Discover |
+| 35     | JCB |
+| 62     | UnionPay |
+
+A 16-digit run starting with `9` may be a Luhn-valid string by chance,
+but it is not a real card — the BIN gate rejects it. Same for runs
+starting with `0`, `1`, `7`, `8`. This roughly halves the FP rate
+without affecting recall on real cards.
+
+After matching, `luhn(digits)` on the cleaned (separator-stripped) match. The Luhn
 check is the standard right-to-left double-then-modular-sum, accepting
 13–19 digit cards (Visa, Mastercard, Amex, Diners, Discover, UnionPay,
 JCB all fit).
 
-**Precision floor.** ~10 % of arbitrary 16-digit strings pass Luhn by
-chance. With no other signal, an account number or invoice reference of
-that length will be redacted as a card. On AI4Privacy FR this caps our
-precision around 6 % (the dataset is full of templated 16-digit
-identifiers). On real text, the precision is much higher because real
-text doesn't sprinkle Luhn-valid junk into prose. See [ROADMAP.md] for
-the planned BIN-prefix tightening.
+**Known limitations.**
+
+- The newer Mastercard 2221–2720 range is not yet supported (rare; add
+  when needed).
+- ~10 % of arbitrary 13–19 digit strings starting with `[3-6]` still
+  pass Luhn by chance. On real text this is rare; on AI4Privacy FR
+  it caps our precision around 13 % (the dataset is full of templated
+  16-digit identifiers that happen to start with `4`, `5`, `6`).
 
 ## NIR (numéro de sécurité sociale, mod-97 + Corsica)
 

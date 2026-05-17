@@ -82,7 +82,7 @@ Run on **2026-05-17**.
 |--------|-----:|-----:|-------------:|-------------:|----------:|-------:|-------:|
 | EMAIL  | 3257 | 3240 |         3232 |         3232 | 99.75 %   | 99.23 %| 99.49 %|
 | TEL    | 2675 |  361 |          254 |          254 | 70.36 %   |  9.50 %| 16.73 %|
-| CB     | 1515 | 2067 |          131 |          131 |  6.34 %   |  8.65 %|  7.31 %|
+| CB     | 1515 |  875 |          111 |          111 | 12.69 %   |  7.33 %|  9.29 %|
 | NIR    | 1468 |   12 |            7 |            7 | 58.33 %   |  0.48 %|  0.95 %|
 
 ### With `detectInternationalPhones` ON
@@ -91,7 +91,7 @@ Run on **2026-05-17**.
 |--------|-----:|-----:|-------------:|-------------:|----------:|-------:|-------:|
 | EMAIL  | 3257 | 3240 |         3232 |         3232 | 99.75 %   | 99.23 %| 99.49 %|
 | TEL    | 2675 | 1581 |         1474 |         1358 | 93.23 %   | 50.77 %| 65.74 %|
-| CB     | 1515 | 2067 |          131 |          131 |  6.34 %   |  8.65 %|  7.31 %|
+| CB     | 1515 |  875 |          111 |          111 | 12.69 %   |  7.33 %|  9.29 %|
 | NIR    | 1468 |   12 |            7 |            7 | 58.33 %   |  0.48 %|  0.95 %|
 
 Enabling international phones lifts TEL F1 from 16.73 % → 65.74 % with
@@ -136,10 +136,11 @@ detection quality against a dataset that doesn't respect the validators
 our detectors depend on:
 
 - AI4Privacy generates random 16-digit strings for `CREDITCARDNUMBER`.
-  Our Luhn check rejects ~90 % of those. The 8.65 % recall is
-  approximately the Luhn-pass rate for random 16-digit numbers, which
-  is roughly what statistics predicts. Real cards always pass Luhn, so
-  on real text recall would approach 100 %.
+  Our Luhn check rejects ~90 % of those, and the BIN-prefix gate
+  (`[3-6]`) discards another ~40 % that start with `0`, `1`, `2`, `7`,
+  `8`, `9`. Resulting recall ≈ 7 %, which is approximately the
+  Luhn-pass-rate × BIN-pass-rate for random 16-digit numbers. Real
+  cards always pass both, so on real text recall would approach 100 %.
 
 - Same for `SOCIALNUM`: the templates do not produce mod-97-valid keys.
   Our `nirChecksum` rejects them. The 0.48 % recall = the fraction of
@@ -151,10 +152,10 @@ these types is via the unit tests (which use fixtures derived from
 official validators — see [LICENSING.md](LICENSING.md)) plus, if needed,
 manually-curated real samples under NDA.
 
-The FPs on CB are *also* explained by random chance: ~10 % of random
-13–19 digit identifiers (account numbers, internal IDs) pass Luhn. This
-is the irreducible floor for any Luhn-only detector. Tightening with
-BIN-prefix matching is the obvious next step.
+The residual FPs on CB are explained by random chance: ~10 % of
+random 13–19 digit identifiers passing Luhn AND starting with `[3-6]`.
+This is the irreducible floor for any Luhn + BIN detector without
+contextual signals (keyword "carte", "credit card", etc.).
 
 ## Reproducibility
 

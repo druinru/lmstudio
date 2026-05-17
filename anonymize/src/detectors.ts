@@ -57,7 +57,12 @@ export function ibanCheck(raw: string): boolean {
   return remainder === 1;
 }
 
-const CC_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
+// Restrict to known IIN/BIN first-digit prefixes [3-6] — covers Visa (4),
+// MasterCard (5), Amex (34/37), Diners (30/36/38), Discover (6011/65), JCB
+// (35), UnionPay (62). Drops the leading-zero / leading-one identifier
+// numbers that pass Luhn by chance and inflate FP. Known omission: the
+// newer Mastercard 2221–2720 range — rare enough to skip until it bites.
+const CC_RE = /(?<!\d)[3-6](?:[ -]?\d){12,18}(?!\d)/g;
 const NIR_RE = /\b([12][ ]?\d{2}[ ]?\d{2}[ ]?(?:\d{2}|2[AB])[ ]?\d{3}[ ]?\d{3})[ ]?(\d{2})\b/gi;
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/gi;
 // Left boundary: not preceded by digit/dot/dash, so the AVS-like

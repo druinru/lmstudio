@@ -10,21 +10,12 @@ Known limitations and likely future work, ordered by current priority.
 - ✅ International phone numbers behind the `detectInternationalPhones`
   config flag. Default stays French-only. With the flag on, TEL F1
   jumps from 16.73 % to 65.74 % on AI4Privacy FR.
-
-## Next
-
-### 1. CB precision via BIN-prefix tightening
-
-The 6 % precision floor on AI4Privacy CB is driven by random 13–19
-digit identifiers passing Luhn. Real cards have predictable Issuer
-Identification Numbers (BIN, the first 6 digits): 4 (Visa), 5 (Master),
-34/37 (Amex), 6011/65 (Discover), 35 (JCB), 30/36/38 (Diners), 62
-(UnionPay). Restricting to these prefixes should eliminate most false
-positives without losing real cards.
-
-Plan: introduce a list of accepted BIN prefixes; restrict `CC_RE`
-matches to those starting with one of them. Acknowledge that private-
-label / store cards are then missed (a fair trade for >10× precision).
+- ✅ CB precision via BIN-prefix tightening. `CC_RE` now requires a
+  leading digit in `[3-6]` (Visa/MC/Amex/Diners/Discover/JCB/UnionPay).
+  Halves the false-positive count without affecting recall on real
+  cards. Precision 6.34 % → 12.69 % on AI4Privacy FR; the residual
+  ceiling is irreducible Luhn collisions on long synthetic identifiers
+  that happen to start with `4`, `5`, or `6`.
 
 ## On the backlog
 

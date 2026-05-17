@@ -84,7 +84,7 @@ Measured on the FR subset of [AI4Privacy `pii-masking-400k`](https://huggingface
 | EMAIL  | 99.75 %   | 99.23 % | 99.49 % | Solid across realistic prose. |
 | TEL (FR-only, default)    | 70.36 %   | 9.50 %  | 16.73 % | Most "TELEPHONENUM" gold values in the dataset are not French-formatted (`+56…`, `010…`). The default config catches French phones only. |
 | TEL (international flag on) | 93.23 %   | 50.77 % | 65.74 % | With `Detect international phone numbers` enabled, an `+CC…` regex runs alongside the FR detector. Higher recall, with precision boosted because the broader match also satisfies stricter boundaries. |
-| CB     | 6.34 %    | 8.65 %  | 7.31 %  | The dataset generates random 16-digit strings that are not Luhn-valid, so we (correctly) reject them. The remaining false positives are 12–19 digit identifiers that pass Luhn by chance — irreducible without contextual signals. |
+| CB     | 12.69 %   | 7.33 %  | 9.29 %  | Restricted to BIN prefixes `[3-6]` (Visa/MC/Amex/Diners/Discover/JCB/UnionPay) and Luhn-validated. The dataset generates random 16-digit strings that are mostly not Luhn-valid; we reject them. Residual false positives are identifiers that happen to pass both gates by chance — irreducible without contextual signals. |
 | NIR    | 58.33 %   | 0.48 %  | 0.95 %  | Same story as CB: synthetic NIRs in the dataset do not satisfy the mod-97 checksum, so we reject them. Real NIRs (with valid keys, Corsica included) are caught — see the unit tests for fixtures derived from official validators. |
 
 Take-away: this plugin is the right tool when you want **zero false redactions

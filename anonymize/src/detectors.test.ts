@@ -131,6 +131,31 @@ test("detectAll: random 16-digit run that fails Luhn is rejected", () => {
   assert.equal(spans.filter((s) => s.type === "CB").length, 0);
 });
 
+test("detectAll: 16-digit run starting outside BIN range is rejected even if Luhn-valid", () => {
+  // "9999999999999995" is a Luhn-valid 16-digit string but no real card starts
+  // with 9 — the BIN-prefix [3-6] gate must reject it.
+  // (Luhn-validate manually: alt digits doubled from the right:
+  //  9*2=18→9, 9, 9*2=18→9, 9, 9*2=18→9, 9, 9*2=18→9, 9, 9*2=18→9, 9,
+  //  9*2=18→9, 9, 9*2=18→9, 9, 5 → sum 9*15 + 5 = 140 → 14*10 OK.)
+  assert.equal(detectAll("Ref: 9999999999999995").filter((s) => s.type === "CB").length, 0);
+});
+
+test("detectAll: all major card brands still detected after BIN tightening", () => {
+  const cards = [
+    "4111111111111111", // Visa
+    "5555555555554444", // Mastercard
+    "378282246310005",  // Amex (15 digits, starts with 3)
+    "6011111111111117", // Discover (starts with 6)
+  ];
+  for (const card of cards) {
+    assert.equal(
+      detectAll(`Carte: ${card}`).filter((s) => s.type === "CB").length,
+      1,
+      `expected to detect ${card}`,
+    );
+  }
+});
+
 test("detectAll: IBAN lowercase in prose is detected", () => {
   const text = "Mon iban : fr14 2004 1010 0505 0001 3m02 606 merci";
   const iban = detectAll(text).find((s) => s.type === "IBAN");
