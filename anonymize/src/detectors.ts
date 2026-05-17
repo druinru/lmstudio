@@ -27,8 +27,12 @@ export function luhn(digits: string): boolean {
 
 export function nirChecksum(thirteen: string, check: string): boolean {
   if (thirteen.length !== 13 || check.length !== 2) return false;
-  if (!/^\d{13}$/.test(thirteen) || !/^\d{2}$/.test(check)) return false;
-  const num = parseInt(thirteen, 10);
+  if (!/^\d{2}$/.test(check)) return false;
+  // Structure: sex(1) year(2) month(2) dept(2|2A|2B) commune(3) ordre(3)
+  if (!/^[12]\d{4}(?:\d{2}|2[AB])\d{6}$/i.test(thirteen)) return false;
+  // Corsica convention: replace 2A → 19, 2B → 18 before mod-97.
+  const normalized = thirteen.replace(/2A/i, "19").replace(/2B/i, "18");
+  const num = parseInt(normalized, 10);
   const expected = 97 - (num % 97);
   return expected === parseInt(check, 10);
 }
@@ -53,10 +57,10 @@ export function ibanCheck(raw: string): boolean {
   return remainder === 1;
 }
 
-const CC_RE = /(?:\d[ -]?){12,18}\d/g;
-const NIR_RE = /\b([12][ ]?\d{2}[ ]?\d{2}[ ]?\d{2}[ ]?\d{3}[ ]?\d{3})[ ]?(\d{2})\b/g;
-const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/g;
-const TEL_RE = /(?:\+33|0033)[ .-]?[1-9](?:[ .-]?\d{2}){4}|0[1-9](?:[ .-]?\d{2}){4}/g;
+const CC_RE = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
+const NIR_RE = /\b([12][ ]?\d{2}[ ]?\d{2}[ ]?(?:\d{2}|2[AB])[ ]?\d{3}[ ]?\d{3})[ ]?(\d{2})\b/gi;
+const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/gi;
+const TEL_RE = /(?<!\d)(?:(?:\+33|0033)[ .-]?[1-9](?:[ .-]?\d{2}){4}|0[1-9](?:[ .-]?\d{2}){4})(?!\d)/g;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 
 export function detectAll(text: string): Span[] {

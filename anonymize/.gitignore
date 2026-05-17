@@ -3,3 +3,4 @@ dist/
 .lmstudio/
 *.log
 .DS_Store
+datasets/

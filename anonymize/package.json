@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "dev": "lms dev",
-    "push": "lms push"
+    "push": "lms push",
+    "test": "node --import tsx --test 'src/**/*.test.ts'",
+    "eval:ai4privacy": "node --import tsx eval/run-ai4privacy.ts",
+    "eval:inspect-tel": "node --import tsx eval/inspect-tel-fp.ts"
   },
   "author": "",
   "license": "MIT",
@@ -14,6 +17,7 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "@types/node": "^20.14.8"
+    "@types/node": "^20.14.8",
+    "tsx": "^4.22.1"
   }
 }
