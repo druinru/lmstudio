@@ -19,7 +19,46 @@ export type PiiModelOptions = {
   detectDates?: boolean;
   detectIdDocs?: boolean;
   threshold?: number;
+  // Called with human-readable status updates during model load and inference
+  // (e.g. "Downloading model.onnx 45%", "Model ready", "Running inference").
+  // Plumb this to ctx.status() from the LM Studio tool implementation so the
+  // chat reflects what is happening.
+  onProgress?: (message: string) => void;
 };
+
+// transformers.js progress_callback payload shape.
+type LoadProgress = {
+  status: "initiate" | "download" | "progress" | "done" | "ready";
+  name?: string;
+  file?: string;
+  progress?: number;
+  loaded?: number;
+  total?: number;
+};
+
+function formatProgress(p: LoadProgress): string | null {
+  switch (p.status) {
+    case "initiate":
+      return p.file ? `Preparing ${p.file}…` : "Preparing model files…";
+    case "download":
+      return p.file ? `Downloading ${p.file}…` : "Downloading model…";
+    case "progress": {
+      if (!p.file) return null;
+      const pct = typeof p.progress === "number" ? Math.floor(p.progress) : null;
+      const mb = typeof p.loaded === "number" ? (p.loaded / 1_048_576).toFixed(1) : null;
+      const total = typeof p.total === "number" ? (p.total / 1_048_576).toFixed(1) : null;
+      if (pct !== null && mb && total) return `Downloading ${p.file}: ${pct}% (${mb}/${total} MB)`;
+      if (pct !== null) return `Downloading ${p.file}: ${pct}%`;
+      return `Downloading ${p.file}…`;
+    }
+    case "done":
+      return p.file ? `Loaded ${p.file}` : "Loaded";
+    case "ready":
+      return "Model ready";
+    default:
+      return null;
+  }
+}
 
 const DEFAULT_THRESHOLD = 0.5;
 const MODEL_ID = "onnx-community/multilang-pii-ner-ONNX";
@@ -45,18 +84,56 @@ type LoadedModel = {
 };
 
 let loadPromise: Promise<LoadedModel> | null = null;
+// Held outside the singleton promise so a second call before load finishes
+// can still receive progress updates by registering its own listener.
+const progressListeners: Set<(msg: string) => void> = new Set();
 
-async function load(): Promise<LoadedModel> {
-  if (!loadPromise) {
-    loadPromise = (async () => {
-      const tx = await import("@huggingface/transformers");
-      const tokenizer = await tx.AutoTokenizer.from_pretrained(MODEL_ID);
-      const model = await tx.AutoModelForTokenClassification.from_pretrained(MODEL_ID);
-      const id2label = model.config.id2label as Record<string, string>;
-      return { tokenizer, model, id2label };
-    })();
+function emit(msg: string): void {
+  for (const cb of progressListeners) {
+    try { cb(msg); } catch { /* swallow — never let a UI callback break load */ }
   }
-  return loadPromise;
+}
+
+async function load(onProgress?: (message: string) => void): Promise<LoadedModel> {
+  if (onProgress) progressListeners.add(onProgress);
+  try {
+    if (!loadPromise) {
+      emit("Loading PII model…");
+      loadPromise = (async () => {
+        const tx = await import("@huggingface/transformers");
+        // Throttle download progress: keep only initiate / done / ready, and
+        // emit "progress" events at most once per 10% per file. Otherwise the
+        // chat status bar would be hit ~100× per file download.
+        const lastPctByFile: Record<string, number> = {};
+        const progressCb = (raw: LoadProgress) => {
+          if (raw.status === "progress") {
+            const file = raw.file ?? "";
+            const pct = typeof raw.progress === "number" ? Math.floor(raw.progress / 10) * 10 : 0;
+            if (lastPctByFile[file] === pct) return;
+            lastPctByFile[file] = pct;
+          }
+          const msg = formatProgress(raw);
+          if (msg) emit(msg);
+        };
+        const tokenizer = await tx.AutoTokenizer.from_pretrained(MODEL_ID, {
+          progress_callback: progressCb,
+        } as any);
+        const model = await tx.AutoModelForTokenClassification.from_pretrained(MODEL_ID, {
+          progress_callback: progressCb,
+        } as any);
+        const id2label = model.config.id2label as Record<string, string>;
+        emit("Model ready");
+        return { tokenizer, model, id2label };
+      })();
+    } else {
+      // Already-loaded (cache) or in-flight: surface the right status to
+      // the caller so the chat doesn't go silent on the fast path.
+      emit("Using cached PII model");
+    }
+    return await loadPromise;
+  } finally {
+    if (onProgress) progressListeners.delete(onProgress);
+  }
 }
 
 export async function detectWithModel(
@@ -68,8 +145,9 @@ export async function detectWithModel(
     options.detectDates || options.detectIdDocs;
   if (!anyEnabled) return [];
 
-  const { tokenizer, model, id2label } = await load();
+  const { tokenizer, model, id2label } = await load(options.onProgress);
   const threshold = options.threshold ?? DEFAULT_THRESHOLD;
+  options.onProgress?.("Running PII inference…");
 
   // transformers.js does not expose `return_offsets_mapping` on its
   // tokenizers, so we recover char offsets ourselves via cumulative decode.

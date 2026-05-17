@@ -68,9 +68,13 @@ export async function toolsProvider(ctl: ToolsProviderController) {
 
       let modelSpans;
       if (useModel) {
-        ctx.status("Loading PII model…");
         try {
-          modelSpans = await detectWithModel(args.text, modelOptions);
+          modelSpans = await detectWithModel(args.text, {
+            ...modelOptions,
+            // Propagate every model-side update (download progress, ready,
+            // inference) into the chat's tool-status area in real time.
+            onProgress: (msg) => ctx.status(msg),
+          });
         } catch (err) {
           // Don't fail the redaction if the model can't load — fall back to
           // regex-only and let the caller see the warning in ctx.status.
