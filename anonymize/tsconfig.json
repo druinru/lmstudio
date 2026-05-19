@@ -2,6 +2,7 @@
   "compilerOptions": {
     "strict": true,
     "module": "CommonJS",
+    "types": ["node"],
     "target": "ES2021",
     "declaration": true,
     "noImplicitOverride": true,
@@ -11,5 +12,7 @@
     "skipLibCheck": true,
     "rootDir": "src",
     "outDir": "dist"
-  }
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"]
 }

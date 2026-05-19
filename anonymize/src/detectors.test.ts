@@ -234,3 +234,33 @@ test("detectAll: invalid IBAN format is not redacted", () => {
   const text = "Ref: FR9999999999999999999999999";
   assert.equal(detectAll(text).filter((s) => s.type === "IBAN").length, 0);
 });
+
+test("detectAll: passport number is detected when passport-labeled", () => {
+  const cases = [
+    "Passeport n° 19FH84235",
+    "passeport numéro 19FH84235",
+    "Passport # AB123456",
+  ];
+  for (const text of cases) {
+    const ids = detectAll(text).filter((s) => s.type === "IDDOC");
+    assert.equal(ids.length, 1, `expected passport ID in: ${text}`);
+  }
+});
+
+test("detectAll: passport-like token without context is not redacted", () => {
+  const ids = detectAll("Référence interne 19FH84235 à vérifier.").filter((s) => s.type === "IDDOC");
+  assert.equal(ids.length, 0);
+});
+
+test("detectAll: labelled French address is detected", () => {
+  const text = "Adresse : 27 rue de la République, 69002 Lyon. Contact : a@b.fr";
+  const addresses = detectAll(text).filter((s) => s.type === "ADDRESS");
+  assert.equal(addresses.length, 1);
+  assert.equal(addresses[0].value, "27 rue de la République, 69002 Lyon");
+});
+
+test("detectAll: address detector does not redact unlabeled street-like prose", () => {
+  const text = "Le magasin au 27 rue de la République est fermé.";
+  const addresses = detectAll(text).filter((s) => s.type === "ADDRESS");
+  assert.equal(addresses.length, 0);
+});

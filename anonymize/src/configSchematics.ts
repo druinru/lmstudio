@@ -11,6 +11,15 @@ export const configSchematics = createConfigSchematics()
     [],
   )
   .field(
+    "piiServiceNodePath",
+    "string",
+    {
+      displayName: "Path to system `node` binary (for PII model service)",
+      hint: "When the ML PII layer is enabled, the plugin auto-spawns a small Node service that runs the model. It needs a SYSTEM node (not LM Studio's bundled node, which has strict library validation). Leave empty to auto-detect (Homebrew, nvm, /usr/bin). Set explicitly if auto-detect fails.",
+    },
+    "",
+  )
+  .field(
     "detectInternationalPhones",
     "boolean",
     {
@@ -21,12 +30,16 @@ export const configSchematics = createConfigSchematics()
   )
   .field(
     "detectPiiWithModel",
-    "boolean",
+    "select",
     {
-      displayName: "Detect PII with ML model (experimental)",
-      hint: "Run a multilingual XLM-RoBERTa PII model alongside the regex detectors. First call downloads ~280 MB of weights. Slower than regex-only, but catches unstructured PII the regex can't: names, addresses, dates, ID documents. The sub-options below pick which categories are emitted.",
+      displayName: "ML detection (names, dates, addresses)",
+      hint: "On = run an auxiliary multilingual XLM-RoBERTa NER model alongside the regex detectors. The model runs in a small auto-spawned local Node service (~1 GB download on first run, then cached). Requires a system `node` binary outside LM Studio's signed runtime — auto-detected from PATH/Homebrew/nvm. If detection fails, the tool returns the regex result with an explicit `ml_error` field.",
+      options: [
+        { value: "off", displayName: "Off — regex + checksums only" },
+        { value: "on", displayName: "On — regex + ML model" },
+      ],
     },
-    false,
+    "off",
   )
   .field(
     "modelDetectNames",

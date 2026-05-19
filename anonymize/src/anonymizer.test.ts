@@ -206,6 +206,20 @@ test("anonymize: modelSpans injected — new ADDRESS / DATE / IDDOC types", () =
   assert.match(r.anonymized, /\[IDDOC_1\]/);
 });
 
+test("anonymize: passport numbers are redacted without the ML model", () => {
+  const text = "Passeport n° 19FH84235, dossier ouvert.";
+  const r = anonymize(text, {});
+  assert.equal(r.counts.IDDOC, 1);
+  assert.equal(r.anonymized, "Passeport n° [IDDOC_1], dossier ouvert.");
+});
+
+test("anonymize: labelled addresses are redacted without the ML model", () => {
+  const text = "Adresse : 27 rue de la République, 69002 Lyon. Contact : a@b.fr";
+  const r = anonymize(text, {});
+  assert.equal(r.counts.ADDRESS, 1);
+  assert.equal(r.anonymized, "Adresse : [ADDRESS_1]. Contact : [EMAIL_1]");
+});
+
 test("anonymize: regex span wins over overlapping model span (same length)", () => {
   // Regex detects "alice@ex.com" as EMAIL; model also flags the same span as
   // EMAIL or similar. Insertion order puts regex first → it wins on ties.

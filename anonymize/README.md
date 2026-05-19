@@ -17,6 +17,8 @@ The model passes a block of text and (optionally) a list of personal names it ha
 | IBAN     | 2 letters + 2 digits + body, **mod-97**      | `[IBAN_N]`      |
 | Phone    | French formats: `0X…`, `+33 X…`, `0033 X…`   | `[TEL_N]`       |
 | Email    | RFC-ish                                       | `[EMAIL_N]`     |
+| Passport | Context-labelled `passeport/passport n° …`   | `[IDDOC_N]`     |
+| Address  | Context-labelled `Adresse : …` with street/postcode shape | `[ADDRESS_N]` |
 
 Format-only detection without a checksum would produce too many false positives, so each detector validates before redacting.
 

@@ -162,6 +162,38 @@ Length is constrained to 15–34 characters (the IBAN spec range).
 `"FR1420041010050500013M02606"`, `"fr14 2004 1010 0505 0001 3M02 606"`
 and any other formatting variant share `[IBAN_1]`.
 
+## IDDOC (passport numbers, context-labelled)
+
+The regex detector only redacts an ID-document token when it is explicitly
+introduced by `passeport` / `passport` and an optional number marker such as
+`n°`, `numéro`, or `#`:
+
+```
+Passeport n° 19FH84235 → Passeport n° [IDDOC_1]
+```
+
+The captured token must be 6–12 alphanumeric characters after removing spaces
+and dashes, and must contain at least one letter and one digit. This keeps the
+detector from redacting arbitrary internal references that merely look like
+passport numbers.
+
+## ADDRESS (French postal addresses, context-labelled)
+
+The regex detector redacts a postal address only after an explicit `Adresse :`
+label. It captures until punctuation or a next-field label such as `Contact`,
+`Passeport`, `NIR`, `IBAN`, or `carte`, and it requires either a street shape
+(`27 rue ...`, `12 avenue ...`) or a French postal-code + city shape:
+
+```
+Adresse : 27 rue de la République, 69002 Lyon. Contact : ...
+→
+Adresse : [ADDRESS_1]. Contact : ...
+```
+
+Unlabelled street-like prose is deliberately ignored to avoid redacting
+ordinary location mentions or business addresses that are not clearly the
+subject's address.
+
 ## Optional: ML model layer
 
 When the operator enables `detectPiiWithModel`, the plugin runs a second

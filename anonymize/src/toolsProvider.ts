@@ -8,12 +8,20 @@ export async function toolsProvider(ctl: ToolsProviderController) {
   const config = ctl.getPluginConfig(configSchematics);
   const configCustomTerms = config.get("alwaysRedact");
   const international = config.get("detectInternationalPhones");
-  const useModel = config.get("detectPiiWithModel");
+  // Select field with values "off" / "on" (was a boolean in <1.1, see
+  // configSchematics for migration notes).
+  const useModel = config.get("detectPiiWithModel") === "on";
+  const piiServiceNodePath = config.get("piiServiceNodePath") ?? "";
   const modelOptions: PiiModelOptions = {
-    detectNames: config.get("modelDetectNames"),
-    detectAddresses: config.get("modelDetectAddresses"),
-    detectDates: config.get("modelDetectDates"),
-    detectIdDocs: config.get("modelDetectIdDocs"),
+    // Defensive `?? <default>`: LM Studio sometimes omits unmodified config
+    // keys from the per-chat snapshot, causing config.get() to return
+    // undefined. Falling back to the schema default keeps the ML pipeline
+    // behaving as the UI shows.
+    detectNames: config.get("modelDetectNames") ?? true,
+    detectAddresses: config.get("modelDetectAddresses") ?? false,
+    detectDates: config.get("modelDetectDates") ?? false,
+    detectIdDocs: config.get("modelDetectIdDocs") ?? false,
+    nodeBinaryPath: piiServiceNodePath,
   };
 
   const anonymizeText = tool({
@@ -27,6 +35,8 @@ export async function toolsProvider(ctl: ToolsProviderController) {
         • IBAN (mod-97 checksum)
         • French phone numbers (0X XX XX XX XX, +33 X XX XX XX XX, 0033…)
         • Email addresses
+        • Passport numbers when explicitly labelled (e.g. "Passeport n° …")
+        • French addresses when explicitly labelled (e.g. "Adresse : …")
 
       When the host operator enables it, an ML model additionally detects
       names, addresses, dates, and ID-document numbers (configurable per
@@ -46,6 +56,15 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       Same value → same pseudonym throughout the text, so coreference is
       preserved (e.g. "Jean … Jean" both become "[NOM_1]"). The response
       includes a \`mapping\` from pseudonym to original value.
+
+      The response also includes \`ml_status\`:
+        • \`"disabled"\` — operator has the ML layer off; regex-only result
+        • \`"ok"\` — ML ran successfully (names/dates/addresses included)
+        • \`"error"\` — ML was enabled but unreachable; see \`ml_error\` for
+          the explicit reason (typically: no system \`node\` binary found).
+          In that case the regex result is still returned, but you should
+          tell the user that ML detection didn't run and how to fix it
+          (install Node.js or set \`piiServiceNodePath\` in plugin settings).
 
       Typical workflow: read a file with the filesystem plugin, call
       anonymize_text on its content, then write the redacted version back.
@@ -67,18 +86,18 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       ctx.status(`Anonymizing ${args.text.length} chars…`);
 
       let modelSpans;
+      let mlError: string | undefined;
       if (useModel) {
         try {
           modelSpans = await detectWithModel(args.text, {
             ...modelOptions,
-            // Propagate every model-side update (download progress, ready,
-            // inference) into the chat's tool-status area in real time.
             onProgress: (msg) => ctx.status(msg),
           });
         } catch (err) {
-          // Don't fail the redaction if the model can't load — fall back to
-          // regex-only and let the caller see the warning in ctx.status.
-          ctx.status(`Model unavailable, falling back to regex: ${(err as Error).message}`);
+          // Don't fail the redaction if the ML service is down — return the
+          // regex-only result with an explicit ml_error in the response.
+          mlError = err instanceof Error ? err.message : String(err);
+          ctx.status(`ML unavailable: ${mlError.slice(0, 100)}`);
         }
       }
 
@@ -93,10 +112,19 @@ export async function toolsProvider(ctl: ToolsProviderController) {
       ctx.status(
         `Done — ${totalRedactions} item(s) redacted in ${Date.now() - t0} ms.`,
       );
+      // ml_status tells the LLM what really happened with the ML layer.
+      //   - "disabled":       user has ML off in config; regex-only result
+      //   - "ok":             ML ran, names/dates/addresses included
+      //   - "error":          ML enabled but unreachable — see ml_error
+      const ml_status: "disabled" | "ok" | "error" =
+        !useModel ? "disabled" : (modelSpans ? "ok" : "error");
+
       return {
         anonymized: result.anonymized,
         counts: result.counts,
         ...(args.include_mapping === false ? {} : { mapping: result.mapping }),
+        ml_status,
+        ...(mlError ? { ml_error: mlError } : {}),
       };
     },
   });

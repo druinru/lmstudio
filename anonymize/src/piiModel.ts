@@ -1,17 +1,93 @@
-// ML-based PII detection — optional layer on top of regex+checksum.
+// PII-NER client — talks to a standalone Node service at PII_SERVICE_URL
+// (default http://127.0.0.1:7878) which runs the XLM-RoBERTa NER model.
 //
-// Model: onnx-community/multilang-pii-ner-ONNX (xlm-roberta-base fine-tuned on
-// AI4Privacy CoNLL — EN/DE/IT/FR native). Loaded lazily via
-// @huggingface/transformers (Node runtime, onnxruntime-node under the hood).
+// Rationale: LM Studio's app process has strict macOS Library Validation and
+// refuses to load non-Apple native binaries (onnxruntime-node, sharp). We
+// side-step that by running the model in a separate process. The plugin
+// auto-spawns that process on first use, via the SYSTEM `node` (not the
+// bundled LM Studio node — that one is also signed strict and would fail).
 //
-// Why we don't use the high-level token-classification pipeline:
-// transformers.js v3 doesn't expose char-level start/end offsets via the
-// pipeline, and its "simple" aggregation re-merges sub-tokens imperfectly
-// (e.g. "Garibaldi" → ["Gar", "ibaldi"] as two entries). So we drive the
-// tokenizer + model directly and do our own BIO decoding using
-// `return_offset_mapping: true` — which gives the authoritative char ranges.
+// If the service can't be started (no system node found, script missing),
+// `detectWithModel()` throws and the redaction falls back to regex + LLM-
+// supplied names.
+
+import * as fs from "node:fs";
+import * as fsp from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawn } from "node:child_process";
 
 import type { Span, SpanType } from "./detectors";
+
+// ─── Logging ─────────────────────────────────────────────────────────────
+// Plugin-side debug log: structured JSON events, one per line. Service-side
+// stdout/stderr is piped to a separate file (see ensurePiiService).
+//
+// Path strategy:
+//   1. Walk up from __dirname to find LM Studio's data root (the dir
+//      containing `extensions/`). This works on macOS, Linux, AND Windows
+//      regardless of where LM Studio stores its data.
+//   2. Fall back to ~/.lmstudio (common convention) if walk-up fails
+//      (e.g. running from the source tree via test.js).
+//   3. Then os.tmpdir(), then os.homedir() as last resorts.
+function findLmStudioDataRoot(): string | null {
+  let dir = __dirname;
+  for (let i = 0; i < 10; i++) {
+    // Found if current dir is named "extensions": parent is the data root.
+    if (path.basename(dir) === "extensions") return path.dirname(dir);
+    const parent = path.dirname(dir);
+    if (parent === dir) return null; // filesystem root
+    dir = parent;
+  }
+  return null;
+}
+
+function resolveLogDir(): string {
+  const candidates: string[] = [];
+  const lmRoot = findLmStudioDataRoot();
+  if (lmRoot) candidates.push(lmRoot);
+  candidates.push(path.join(os.homedir(), ".lmstudio"));
+  candidates.push(os.tmpdir());
+  candidates.push(os.homedir());
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch { /* try next */ }
+  }
+  return os.tmpdir();
+}
+
+const LOG_DIR = resolveLogDir();
+const DEBUG_LOG = path.join(LOG_DIR, "anonymize-debug.log");
+const SERVICE_LOG = path.join(LOG_DIR, "anonymize-pii-service.log");
+
+// Write the resolved path to a known-good location once at startup so we
+// can find the real path even if dbg() itself silently fails.
+try {
+  fs.appendFileSync(
+    DEBUG_LOG,
+    `[${new Date().toISOString()}] [boot] log paths: debug=${DEBUG_LOG} service=${SERVICE_LOG}\n`,
+  );
+  // Also emit on stdout — LM Studio's plugin host may capture this.
+  console.log(`[anonymize] log paths: debug=${DEBUG_LOG} service=${SERVICE_LOG}`);
+} catch (e) {
+  console.error(`[anonymize] cannot write logs to ${LOG_DIR}: ${e}`);
+}
+
+function dbg(scope: string, payload?: unknown): void {
+  try {
+    const line = `[${new Date().toISOString()}] [${scope}] ${
+      payload === undefined ? "" : JSON.stringify(payload)
+    }\n`;
+    fs.appendFileSync(DEBUG_LOG, line);
+  } catch { /* never let logging break the tool */ }
+}
+
+export function getDebugLogPaths(): { plugin: string; service: string } {
+  return { plugin: DEBUG_LOG, service: SERVICE_LOG };
+}
 
 export type PiiModelOptions = {
   detectNames?: boolean;
@@ -19,121 +95,155 @@ export type PiiModelOptions = {
   detectDates?: boolean;
   detectIdDocs?: boolean;
   threshold?: number;
-  // Called with human-readable status updates during model load and inference
-  // (e.g. "Downloading model.onnx 45%", "Model ready", "Running inference").
-  // Plumb this to ctx.status() from the LM Studio tool implementation so the
-  // chat reflects what is happening.
   onProgress?: (message: string) => void;
+  // Override the auto-detected system node path. Plumbed from
+  // configSchematics.piiServiceNodePath.
+  nodeBinaryPath?: string;
 };
 
-// transformers.js progress_callback payload shape.
-type LoadProgress = {
-  status: "initiate" | "download" | "progress" | "done" | "ready";
-  name?: string;
-  file?: string;
-  progress?: number;
-  loaded?: number;
-  total?: number;
-};
+const PII_SERVICE_URL = process.env.PII_SERVICE_URL ?? "http://127.0.0.1:7878";
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+const SPAWN_TOTAL_TIMEOUT_MS = 120 * 1000; // up to 2 min for model load
+const HEALTH_POLL_INTERVAL_MS = 2000;
 
-function formatProgress(p: LoadProgress): string | null {
-  switch (p.status) {
-    case "initiate":
-      return p.file ? `Preparing ${p.file}…` : "Preparing model files…";
-    case "download":
-      return p.file ? `Downloading ${p.file}…` : "Downloading model…";
-    case "progress": {
-      if (!p.file) return null;
-      const pct = typeof p.progress === "number" ? Math.floor(p.progress) : null;
-      const mb = typeof p.loaded === "number" ? (p.loaded / 1_048_576).toFixed(1) : null;
-      const total = typeof p.total === "number" ? (p.total / 1_048_576).toFixed(1) : null;
-      if (pct !== null && mb && total) return `Downloading ${p.file}: ${pct}% (${mb}/${total} MB)`;
-      if (pct !== null) return `Downloading ${p.file}: ${pct}%`;
-      return `Downloading ${p.file}…`;
-    }
-    case "done":
-      return p.file ? `Loaded ${p.file}` : "Loaded";
-    case "ready":
-      return "Model ready";
-    default:
-      return null;
-  }
-}
+let _spawnPromise: Promise<void> | null = null;
 
-const DEFAULT_THRESHOLD = 0.5;
-const MODEL_ID = "onnx-community/multilang-pii-ner-ONNX";
-
-const LABEL_MAP: Record<string, { type: SpanType; option: keyof PiiModelOptions }> = {
-  GIVENNAME: { type: "NOM", option: "detectNames" },
-  SURNAME: { type: "NOM", option: "detectNames" },
-  STREET: { type: "ADDRESS", option: "detectAddresses" },
-  CITY: { type: "ADDRESS", option: "detectAddresses" },
-  BUILDINGNUM: { type: "ADDRESS", option: "detectAddresses" },
-  ZIPCODE: { type: "ADDRESS", option: "detectAddresses" },
-  DATE: { type: "DATE", option: "detectDates" },
-  TIME: { type: "DATE", option: "detectDates" },
-  PASSPORTNUM: { type: "IDDOC", option: "detectIdDocs" },
-  DRIVERLICENSENUM: { type: "IDDOC", option: "detectIdDocs" },
-  IDCARDNUM: { type: "IDDOC", option: "detectIdDocs" },
-};
-
-type LoadedModel = {
-  tokenizer: any;
-  model: any;
-  id2label: Record<string, string>;
-};
-
-let loadPromise: Promise<LoadedModel> | null = null;
-// Held outside the singleton promise so a second call before load finishes
-// can still receive progress updates by registering its own listener.
-const progressListeners: Set<(msg: string) => void> = new Set();
-
-function emit(msg: string): void {
-  for (const cb of progressListeners) {
-    try { cb(msg); } catch { /* swallow — never let a UI callback break load */ }
-  }
-}
-
-async function load(onProgress?: (message: string) => void): Promise<LoadedModel> {
-  if (onProgress) progressListeners.add(onProgress);
+async function getHealth(): Promise<{ ok: boolean; ready: boolean; lastStatus?: string }> {
   try {
-    if (!loadPromise) {
-      emit("Loading PII model…");
-      loadPromise = (async () => {
-        const tx = await import("@huggingface/transformers");
-        // Throttle download progress: keep only initiate / done / ready, and
-        // emit "progress" events at most once per 10% per file. Otherwise the
-        // chat status bar would be hit ~100× per file download.
-        const lastPctByFile: Record<string, number> = {};
-        const progressCb = (raw: LoadProgress) => {
-          if (raw.status === "progress") {
-            const file = raw.file ?? "";
-            const pct = typeof raw.progress === "number" ? Math.floor(raw.progress / 10) * 10 : 0;
-            if (lastPctByFile[file] === pct) return;
-            lastPctByFile[file] = pct;
-          }
-          const msg = formatProgress(raw);
-          if (msg) emit(msg);
-        };
-        const tokenizer = await tx.AutoTokenizer.from_pretrained(MODEL_ID, {
-          progress_callback: progressCb,
-        } as any);
-        const model = await tx.AutoModelForTokenClassification.from_pretrained(MODEL_ID, {
-          progress_callback: progressCb,
-        } as any);
-        const id2label = model.config.id2label as Record<string, string>;
-        emit("Model ready");
-        return { tokenizer, model, id2label };
-      })();
-    } else {
-      // Already-loaded (cache) or in-flight: surface the right status to
-      // the caller so the chat doesn't go silent on the fast path.
-      emit("Using cached PII model");
-    }
-    return await loadPromise;
-  } finally {
-    if (onProgress) progressListeners.delete(onProgress);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1500);
+    const res = await fetch(`${PII_SERVICE_URL}/health`, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return { ok: false, ready: false };
+    const data = (await res.json()) as { ok?: boolean; model_ready?: boolean; last_status?: string };
+    return { ok: !!data.ok, ready: !!data.model_ready, lastStatus: data.last_status };
+  } catch {
+    return { ok: false, ready: false };
   }
+}
+
+async function findSystemNode(override?: string): Promise<string> {
+  if (override && override.trim()) {
+    try {
+      await fsp.access(override);
+      return override;
+    } catch {
+      throw new Error(
+        `Configured nodeBinaryPath does not exist: ${override}. Clear the field to fall back to auto-detection.`,
+      );
+    }
+  }
+
+  const candidates: string[] = [
+    "/opt/homebrew/bin/node",
+    "/usr/local/bin/node",
+    "/usr/bin/node",
+  ];
+
+  try {
+    const nvmDir = path.join(os.homedir(), ".nvm", "versions", "node");
+    const versions = (await fsp.readdir(nvmDir)).sort().reverse();
+    for (const v of versions) candidates.push(path.join(nvmDir, v, "bin", "node"));
+  } catch {
+    /* no nvm */
+  }
+
+  for (const c of candidates) {
+    try {
+      await fsp.access(c);
+      return c;
+    } catch {
+      /* try next */
+    }
+  }
+
+  throw new Error(
+    `Cannot find a system 'node' binary. Tried: ${candidates.join(", ")}. ` +
+      `Set 'piiServiceNodePath' in the plugin settings to the absolute path of your node binary (e.g. ` +
+      `\`which node\` in a terminal).`,
+  );
+}
+
+async function findServiceScript(): Promise<string> {
+  // The plugin is installed at <plugin-root>/, with src/ alongside scripts/build/.
+  // At runtime this file lives somewhere under .lmstudio/ (compiled) or src/
+  // depending on how LM Studio loads us. Walk up to find scripts/build/.
+  const candidates: string[] = [];
+  let dir = __dirname;
+  for (let i = 0; i < 5; i++) {
+    candidates.push(path.join(dir, "scripts", "build", "pii-service.js"));
+    dir = path.dirname(dir);
+  }
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  throw new Error(
+    `pii-service.js not found near plugin install. Searched: ${candidates.join(", ")}. ` +
+      `Run \`npx tsc -p scripts/\` in the plugin source folder before installing.`,
+  );
+}
+
+async function ensurePiiService(opts: PiiModelOptions): Promise<void> {
+  const h = await getHealth();
+  if (h.ok && h.ready) return;
+  // ok but not ready → service is running but model still loading, just wait
+  if (h.ok && !h.ready) return waitForReady(opts);
+
+  // Service not running → spawn it (deduped across concurrent calls)
+  if (_spawnPromise) return _spawnPromise;
+  _spawnPromise = (async () => {
+    const node = await findSystemNode(opts.nodeBinaryPath);
+    const script = await findServiceScript();
+    dbg("spawn.starting", { node, script, logFile: SERVICE_LOG });
+    opts.onProgress?.(`Spawning pii-service: ${node}`);
+
+    // Pipe stdout/stderr to a tail-able log file so console.log statements
+    // in the service are preserved instead of vanishing into stdio:ignore.
+    // 'a' = append mode; the file accumulates across spawns.
+    const out = fs.openSync(SERVICE_LOG, "a");
+    const err = fs.openSync(SERVICE_LOG, "a");
+    fs.appendFileSync(SERVICE_LOG, `\n--- spawn ${new Date().toISOString()} ---\n`);
+
+    const child = spawn(node, [script], {
+      detached: true,
+      stdio: ["ignore", out, err],
+      env: { ...process.env, PII_SERVICE_URL: undefined },
+    });
+    child.unref();
+    // Don't fs.close(out/err) — the child inherits these fds and needs them
+    // for its lifetime. The OS reclaims them when the service exits.
+    dbg("spawn.pid", { pid: child.pid });
+    await waitForReady(opts);
+  })().finally(() => {
+    _spawnPromise = null;
+  });
+  return _spawnPromise;
+}
+
+async function waitForReady(opts: PiiModelOptions): Promise<void> {
+  const start = Date.now();
+  let lastForwarded = "";
+  while (Date.now() - start < SPAWN_TOTAL_TIMEOUT_MS) {
+    const h = await getHealth();
+    if (h.ok && h.ready) {
+      opts.onProgress?.(`pii-service ready (${Math.round((Date.now() - start) / 1000)}s)`);
+      return;
+    }
+    const elapsedSec = Math.round((Date.now() - start) / 1000);
+    // Forward the service's live status if it changed since last poll;
+    // otherwise emit a fallback "still waiting" tick with elapsed time.
+    if (h.lastStatus && h.lastStatus !== lastForwarded) {
+      opts.onProgress?.(`[pii-service ${elapsedSec}s] ${h.lastStatus}`);
+      lastForwarded = h.lastStatus;
+    } else if (!h.lastStatus) {
+      opts.onProgress?.(`Waiting for pii-service… (${elapsedSec}s)`);
+    }
+    await new Promise((r) => setTimeout(r, HEALTH_POLL_INTERVAL_MS));
+  }
+  throw new Error(
+    `pii-service didn't become ready after ${SPAWN_TOTAL_TIMEOUT_MS / 1000}s. ` +
+      `Check that ${PII_SERVICE_URL}/health returns model_ready=true.`,
+  );
 }
 
 export async function detectWithModel(
@@ -145,126 +255,51 @@ export async function detectWithModel(
     options.detectDates || options.detectIdDocs;
   if (!anyEnabled) return [];
 
-  const { tokenizer, model, id2label } = await load(options.onProgress);
-  const threshold = options.threshold ?? DEFAULT_THRESHOLD;
-  options.onProgress?.("Running PII inference…");
+  dbg("detectWithModel.enter", {
+    textLength: text.length,
+    detectNames: options.detectNames,
+    detectAddresses: options.detectAddresses,
+    detectDates: options.detectDates,
+    detectIdDocs: options.detectIdDocs,
+  });
 
-  // transformers.js does not expose `return_offsets_mapping` on its
-  // tokenizers, so we recover char offsets ourselves via cumulative decode.
-  // For each token boundary i, the length of `decode(ids[0..i])` (with
-  // `skip_special_tokens: true`) gives the end offset in the source text.
-  // SentencePiece XLM-R decoders reconstruct the source faithfully for
-  // typical Latin-script input, so this matches the original `text` offsets.
-  const encoded = await tokenizer(text, { return_tensors: "pt" });
+  await ensurePiiService(options);
 
-  const idsTensor: any = encoded.input_ids;
-  const ids: number[] = (idsTensor.tolist
-    ? idsTensor.tolist()[0]
-    : Array.from(idsTensor.data as ArrayLike<number>)
-  ).map((n: bigint | number) => Number(n));
+  options.onProgress?.(`Querying pii-service (${text.length} chars)…`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-  const offsets: number[][] = [];
-  let prevLen = 0;
-  for (let i = 0; i < ids.length; i++) {
-    const decoded: string = tokenizer.decode(ids.slice(0, i + 1), {
-      skip_special_tokens: true,
+  try {
+    const res = await fetch(`${PII_SERVICE_URL}/detect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        options: {
+          detectNames: options.detectNames,
+          detectAddresses: options.detectAddresses,
+          detectDates: options.detectDates,
+          detectIdDocs: options.detectIdDocs,
+          threshold: options.threshold,
+        },
+      }),
+      signal: controller.signal,
     });
-    const curLen = decoded.length;
-    offsets.push([prevLen, curLen]);
-    prevLen = curLen;
-  }
 
-  const output = await model(encoded);
-  const logits = output.logits;
-  const dims = logits.dims as number[];
-  const T = dims[1];
-  const L = dims[2];
-  const data = logits.data as Float32Array;
-
-  type Tok = { label: string; score: number; start: number; end: number };
-  const tokenLabels: Tok[] = [];
-  for (let t = 0; t < T; t++) {
-    let max = -Infinity;
-    let argmax = 0;
-    for (let l = 0; l < L; l++) {
-      const v = data[t * L + l];
-      if (v > max) { max = v; argmax = l; }
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      dbg("detect.http_error", { status: res.status, body: body.slice(0, 200) });
+      throw new Error(`pii-service HTTP ${res.status}: ${body.slice(0, 200)}`);
     }
-    // Stable softmax for the score of the argmax class.
-    let denom = 0;
-    for (let l = 0; l < L; l++) denom += Math.exp(data[t * L + l] - max);
-    const score = 1 / denom;
-    const label = id2label[String(argmax)] ?? "O";
-    const [s, e] = offsets[t] ?? [0, 0];
-    tokenLabels.push({ label, score, start: s, end: e });
-  }
-
-  const spans: Span[] = [];
-  let cur: { type: SpanType; start: number; end: number; minScore: number } | null = null;
-
-  const flush = () => {
-    if (!cur) return;
-    if (cur.minScore >= threshold) {
-      spans.push({
-        start: cur.start,
-        end: cur.end,
-        type: cur.type,
-        value: text.slice(cur.start, cur.end),
-      });
+    const data = (await res.json()) as { spans?: unknown; ms?: number };
+    if (!Array.isArray(data.spans)) {
+      dbg("detect.malformed_response", { data });
+      throw new Error("pii-service: malformed response");
     }
-    cur = null;
-  };
-
-  for (const tok of tokenLabels) {
-    // Special tokens (CLS, SEP, PAD) carry offsets [0, 0] — skip.
-    if (tok.start === 0 && tok.end === 0) { flush(); continue; }
-    const m = /^([BIE])-(.+)$/.exec(tok.label);
-    if (!m) { flush(); continue; }
-    const tag = m[1];
-    const entityName = m[2];
-    const mapped = LABEL_MAP[entityName];
-    if (!mapped || !options[mapped.option]) { flush(); continue; }
-
-    if (tag === "B" || !cur || cur.type !== mapped.type) {
-      flush();
-      cur = {
-        type: mapped.type,
-        start: tok.start,
-        end: tok.end,
-        minScore: tok.score,
-      };
-    } else {
-      cur.end = tok.end;
-      cur.minScore = Math.min(cur.minScore, tok.score);
-    }
+    dbg("detect.success", { spans: data.spans.length, ms: data.ms });
+    options.onProgress?.(`PII detection done — ${data.spans.length} span(s) in ${data.ms ?? "?"} ms.`);
+    return data.spans as Span[];
+  } finally {
+    clearTimeout(timer);
   }
-  flush();
-
-  // Post-process: trim whitespace at span edges (the cumulative-decode method
-  // includes the SentencePiece word-separator space at the left of each new
-  // word) and merge contiguous same-type spans that are only separated by
-  // whitespace. This makes "Du" + "pont" → "Dupont", and a B-GIVENNAME
-  // followed by B-SURNAME of the same person → one NOM span.
-  for (const s of spans) {
-    while (s.start < s.end && /\s/.test(text[s.start])) s.start++;
-    while (s.end > s.start && /\s/.test(text[s.end - 1])) s.end--;
-    s.value = text.slice(s.start, s.end);
-  }
-  const merged: Span[] = [];
-  for (const s of spans) {
-    if (s.start >= s.end) continue;
-    const last = merged[merged.length - 1];
-    if (last && last.type === s.type && /^\s*$/.test(text.slice(last.end, s.start))) {
-      last.end = s.end;
-      last.value = text.slice(last.start, last.end);
-    } else {
-      merged.push({ ...s });
-    }
-  }
-
-  return merged;
-}
-
-export function _resetPipeline(): void {
-  loadPromise = null;
 }

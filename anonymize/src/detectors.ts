@@ -6,7 +6,7 @@ export type SpanType =
   | "EMAIL"
   | "NOM"
   | "CUSTOM"
-  // Model-only span types (produced by piiModel.ts when enabled).
+  // Produced by context-aware detectors and/or piiModel.ts when enabled.
   | "ADDRESS"
   | "DATE"
   | "IDDOC";
@@ -91,6 +91,10 @@ const TEL_RE = /(?<![\d.\-])(?:(?:\+33|0033)[ .-]?(?:\(0\)[ .-]?)?[1-9](?:[ .-]?
 // Same boundary rules as TEL_RE to avoid slicing inside longer identifiers.
 const INT_TEL_RE = /(?<![\d.\-])\+[1-9]\d{0,2}[ .-]?(?:\(0\)[ .-]?)?\d(?:[ .-]?\d){6,13}(?![.\-]?\d)/g;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+const PASSPORT_RE = /\bpass(?:eport|port)\s*(?:n(?:um(?:[ée]ro)?)?\.?\s*)?(?:[°º#]\s*)?([A-Z0-9][A-Z0-9 -]{4,18}[A-Z0-9])\b/gi;
+const ADDRESS_CONTEXT_RE = /\badresse\s*:\s*([^\n.;]+(?:[.;](?!\s*(?:contact|t[ée]l|email|mail|passeport|passport|nir|virement|iban|carte|cb|dossier)\b)[^\n.;]+)*)(?=\s*(?:[.;]|$))/gi;
+const ADDRESS_SHAPE_RE = /\b\d{1,5}\s+(?:bis\s+|ter\s+)?(?:rue|avenue|av\.?|boulevard|bd\.?|place|impasse|chemin|route|all[ée]e|quai|cours)\b/i;
+const POSTAL_CITY_RE = /\b\d{5}\s+[\p{L}' -]{2,}\b/iu;
 
 export type DetectOptions = { international?: boolean };
 
@@ -115,6 +119,23 @@ export function detectAll(text: string, options: DetectOptions = {}): Span[] {
     for (const m of text.matchAll(INT_TEL_RE)) {
       spans.push({ start: m.index!, end: m.index! + m[0].length, type: "TEL", value: m[0] });
     }
+  }
+
+  for (const m of text.matchAll(PASSPORT_RE)) {
+    const value = m[1];
+    const compact = value.replace(/[ -]/g, "");
+    if (compact.length >= 6 && compact.length <= 12 && /[A-Z]/i.test(compact) && /\d/.test(compact)) {
+      const start = m.index! + m[0].lastIndexOf(value);
+      spans.push({ start, end: start + value.length, type: "IDDOC", value });
+    }
+  }
+
+  for (const m of text.matchAll(ADDRESS_CONTEXT_RE)) {
+    let value = m[1].trim();
+    value = value.replace(/[ ,;:.]+$/u, "");
+    if (!ADDRESS_SHAPE_RE.test(value) && !POSTAL_CITY_RE.test(value)) continue;
+    const start = m.index! + m[0].indexOf(m[1]) + (m[1].length - m[1].trimStart().length);
+    spans.push({ start, end: start + value.length, type: "ADDRESS", value });
   }
 
   for (const m of text.matchAll(NIR_RE)) {

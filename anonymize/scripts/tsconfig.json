@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "CommonJS",
+    "types": ["node"],
+    "target": "ES2021",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noImplicitOverride": true,
+    "rootDir": ".",
+    "outDir": "./build"
+  },
+  "include": ["./*.ts"]
+}
