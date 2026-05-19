@@ -166,6 +166,19 @@ export function buildAdminSessionPage(id: string): { status: number; html: strin
       if (retries > 0) {
         parts.push(`<span class="badge retry">↻ ${retries} révision(s)</span>`);
       }
+      if (t.labelPatch) {
+        const from = escapeHtml(t.labelPatch.from ?? "—");
+        const to = escapeHtml(t.labelPatch.to ?? "—");
+        parts.push(`<span class="badge retry">✎ label patché : ${from} → ${to}</span>`);
+      }
+      if (t.stateViolation) {
+        parts.push(`<span class="badge warn">⚠ état non conforme : ${escapeHtml(t.stateViolation.summary)}</span>`);
+      }
+      if (t.skeletonViolations && t.skeletonViolations.length > 0) {
+        for (const sv of t.skeletonViolations) {
+          parts.push(`<span class="badge warn">⚠ squelette : ${escapeHtml(sv.summary)}</span>`);
+        }
+      }
       if (parts.length === 0) {
         parts.push(`<span class="badge dim">(pas de citation détectée)</span>`);
       }

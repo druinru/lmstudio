@@ -18,7 +18,13 @@ export async function complete(
       model: opts.model,
       messages,
       temperature: opts.temperature,
-      max_tokens: opts.maxTokens ?? 1024,
+      // Budget tokens. Un tour narrateur fait ~150 mots = ~300 tokens de
+      // CONTENT, mais Qwen3 avec thinking consomme 200-500 tokens en
+      // reasoning_content qui comptent aussi dans max_tokens. À 512 on
+      // se faisait couper avant les A/B/C (observé session 997e90…).
+      // 1500 = marge confortable pour thinking + content + 3 options.
+      // Si tu charges un modèle no-thinking, baisse via opts.maxTokens.
+      max_tokens: opts.maxTokens ?? 1500,
       stream: false,
     }),
   });
@@ -44,7 +50,13 @@ export async function* streamComplete(
       model: opts.model,
       messages,
       temperature: opts.temperature,
-      max_tokens: opts.maxTokens ?? 1024,
+      // Budget tokens. Un tour narrateur fait ~150 mots = ~300 tokens de
+      // CONTENT, mais Qwen3 avec thinking consomme 200-500 tokens en
+      // reasoning_content qui comptent aussi dans max_tokens. À 512 on
+      // se faisait couper avant les A/B/C (observé session 997e90…).
+      // 1500 = marge confortable pour thinking + content + 3 options.
+      // Si tu charges un modèle no-thinking, baisse via opts.maxTokens.
+      max_tokens: opts.maxTokens ?? 1500,
       stream: true,
     }),
   });
@@ -56,6 +68,7 @@ export async function* streamComplete(
   let buf = "";
   let content = "";
   let evt = "";
+  let lastFinishReason: string | null = null;
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -67,10 +80,24 @@ export async function* streamComplete(
       if (line.startsWith("event:")) { evt = line.slice(6).trim(); continue; }
       if (!line.startsWith("data:")) continue;
       const data = line.slice(5).trim();
-      if (data === "[DONE]") return content;
+      if (data === "[DONE]") {
+        if (lastFinishReason === "length") {
+          // Coupé par max_tokens — surface une erreur explicite. Sans
+          // ça, l'utilisateur voit juste un tour incomplet (narration +
+          // italique sans A/B/C) sans comprendre pourquoi.
+          throw new Error(
+            `LM Studio a coupé la génération à max_tokens=${opts.maxTokens ?? 1500} (finish_reason=length). ` +
+            `Le tour est tronqué. Augmente maxTokens dans la config ou réduis le system prompt.`,
+          );
+        }
+        return content;
+      }
       if (evt === "error") throw new Error(`LM Studio SSE error: ${data}`);
       try {
-        const delta = JSON.parse(data).choices?.[0]?.delta ?? {};
+        const parsed = JSON.parse(data);
+        const choice = parsed.choices?.[0] ?? {};
+        const delta = choice.delta ?? {};
+        if (choice.finish_reason) lastFinishReason = choice.finish_reason;
         if (delta.reasoning_content) yield { kind: "reasoning", tok: delta.reasoning_content };
         if (delta.content) {
           content += delta.content;

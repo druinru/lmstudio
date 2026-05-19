@@ -33,9 +33,9 @@ export const configSchematics = createConfigSchematics()
     "string",
     {
       displayName: "Remote — host:port",
-      hint: "Instance LM Studio distante qui exécute le modèle narrateur (ex: 192.168.1.232:1234).",
+      hint: "Instance LM Studio distante qui exécute le modèle narrateur (ex: 192.0.2.1:1234).",
     },
-    "192.168.1.232:1234",
+    "192.0.2.1:1234",
   )
   .field(
     "remoteModel",

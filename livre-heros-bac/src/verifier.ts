@@ -5,7 +5,7 @@ export function norm(s: string): string {
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
-    .replace(/[«»""'`'']/g, "")
+    .replace(/[«»“”‘’'`]/g, "")
     .replace(/[.,;:!?…\-—–]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -27,7 +27,16 @@ export function lev(a: string, b: string): number {
   return dp[m][n] / Math.max(m, n);
 }
 
-const QUOTE_PATTERNS = [/«\s*([^«»]{15,400})\s*»/g, /"([^"]{15,400})"/g];
+// B1 — couvre les guillemets typographiques français («»), anglais courbes
+// (“” et ‘’), et droits ASCII (""). Les chatbots (notamment macOS et Qwen)
+// produisent souvent les courbes plutôt que les droits — sans cette
+// alternative, ces citations passaient à travers le vérificateur en
+// silence.
+const QUOTE_PATTERNS = [
+  /«\s*([^«»]{15,400})\s*»/g,
+  /[“”]([^“”]{15,400})[“”]/g,
+  /"([^"]{15,400})"/g,
+];
 
 const AUTHOR_RE = /\b(Platon|Aristote|Épicure|Épictète|Augustin|Descartes|Pascal|Locke|Spinoza|Leibniz|Hobbes|Rousseau|Hume|Kant|Hegel|Schopenhauer|Tocqueville|Mill|Marx|Nietzsche|Freud|Bergson|Husserl|Heidegger|Wittgenstein|Sartre|Arendt|Beauvoir|Levinas|Foucault|Rawls|Lacan|Deleuze|Derrida|Ricoeur|Ricœur|Bachelard|Popper|Jonas|Simondon|Weil)\b/i;
 
@@ -52,8 +61,13 @@ function scanBefore(text: string, quoteStart: number): string | null {
   ];
   const cut = Math.max(...cuts);
   if (cut >= 0) before = before.slice(cut + 1);
-  const m = before.match(AUTHOR_RE);
-  return m ? m[1] : null;
+  // B2 — on prend le DERNIER auteur mentionné avant la citation, pas le
+  // premier. Pour « Comme l'a montré Kant, et bien avant lui Spinoza : "…" »
+  // l'attribution réelle est Spinoza. AUTHOR_RE est global → on collecte
+  // tous les hits et on prend le dernier.
+  const matches = [...before.matchAll(new RegExp(AUTHOR_RE.source, "gi"))];
+  if (matches.length === 0) return null;
+  return matches[matches.length - 1][1];
 }
 
 function scanAfter(text: string, quoteEnd: number): string | null {
@@ -105,7 +119,11 @@ export function extractQuotes(text: string): Quote[] {
   return found.filter((q) => (seen.has(q.normalized) ? false : (seen.add(q.normalized), true)));
 }
 
-const MATCH_THRESHOLD = 0.18;
+// Seuil de distance Levenshtein normalisée en-dessous duquel deux phrases
+// sont considérées comme la même citation. Partagé avec corpus-builder
+// (verifyQuoteAtUrl) pour que le narrateur et le vérificateur externe
+// utilisent la même barre.
+export const MATCH_THRESHOLD = 0.18;
 
 export type FaultyQuote = {
   quote: Quote;

@@ -5,6 +5,7 @@ import { SUJETS_SEED_JSONL } from "./data";
 import { NOTIONS, canonicalNotion } from "./data/notions";
 import { complete, type ChatMessage } from "./llm";
 import type { SessionConfig } from "./session";
+import { extractJson } from "./json-utils";
 
 export type Sujet = {
   id: string;
@@ -184,28 +185,4 @@ export async function findSimilarSujet(
   };
 }
 
-function extractJson(raw: string): Record<string, unknown> | null {
-  // Tolère les fences ```json ... ``` ou le texte autour.
-  const cleaned = raw
-    .replace(/```json\s*/gi, "")
-    .replace(/```\s*/g, "")
-    .trim();
-  // Cherche le premier { ... } équilibré.
-  const start = cleaned.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0;
-  for (let i = start; i < cleaned.length; i++) {
-    if (cleaned[i] === "{") depth++;
-    else if (cleaned[i] === "}") {
-      depth--;
-      if (depth === 0) {
-        try {
-          return JSON.parse(cleaned.slice(start, i + 1)) as Record<string, unknown>;
-        } catch {
-          return null;
-        }
-      }
-    }
-  }
-  return null;
-}
+// extractJson est mutualisé dans src/json-utils.ts (partagé avec corpus-builder).

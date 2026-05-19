@@ -11,7 +11,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
     const mode = (config.get("mode") || "remote").trim().toLowerCase();
     const isLocal = mode === "local";
     const host = (isLocal ? config.get("localHost") : config.get("remoteHost"))?.trim()
-      || (isLocal ? "localhost:1234" : "192.168.1.232:1234");
+      || (isLocal ? "localhost:1234" : "192.0.2.1:1234");
     const model = (isLocal ? config.get("localModel") : config.get("remoteModel"))?.trim()
       || "qwen3-14b";
     return {

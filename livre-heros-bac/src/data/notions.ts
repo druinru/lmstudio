@@ -27,6 +27,9 @@ export type Notion = (typeof NOTIONS)[number];
 const NORMALIZED = new Map<string, Notion>();
 for (const n of NOTIONS) NORMALIZED.set(normalizeNotion(n), n);
 
+// B3 — ̀-ͯ = combining diacritical marks (Unicode block).
+// Forme échappée (vs caractères combinants littéraux) : lisible dans
+// tout éditeur, robuste aux formatters qui normaliseraient le source.
 export function normalizeNotion(s: string): string {
   return s
     .toLowerCase()

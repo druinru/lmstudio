@@ -10,7 +10,7 @@
     "push": "npm run build && lms push"
   },
   "author": "zexigh",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "@lmstudio/sdk": "^1.5.0",
     "zod": "3.25.76"

@@ -11,6 +11,13 @@ export type SessionMeta = {
   sujet: string;
   systemPrompt: string;
   createdAt: number;
+  // Ordre des 5 cartes pédagogiques pour cette session. Décidé une fois
+  // à la création de session (cf. session.ts pickCardOrder). Permet au
+  // serveur de dire au modèle quelle carte jouer à chaque tour sans
+  // jamais lui laisser le choix — plus d'ambiguïté sur le compteur.
+  // Optionnel pour compat avec les sessions créées avant cette feature
+  // (resume les synthétise alors à partir de l'historique).
+  cardOrder?: string[];
 };
 
 export type TurnRecord = {
@@ -18,11 +25,21 @@ export type TurnRecord = {
   role: "user" | "assistant";
   content: string;
   t: number;
-  attempts?: Array<{ attempt: number; realFaulty: number }>;
+  attempts?: Array<{ attempt: number; realFaulty: number; stateOk?: boolean; skeletonOk?: boolean }>;
   matched?: number;
   totalQuotes?: number;
   faulty?: number;
   audits?: QuoteAudit[];
+  // Diagnostic d'état (B9b) : si à la fin de la boucle retry le tour
+  // viole encore la progression des cartes, on consigne pour l'admin.
+  // undefined si tout est bon.
+  stateViolation?: { kind: string; summary: string };
+  // Si le label « Opération N/5 — carte » a été patché côté serveur
+  // après échec du retry (modèle têtu), trace du remplacement effectué.
+  labelPatch?: { from?: string; to?: string };
+  // Diagnostic pédagogique du squelette (B19) : citations mal placées
+  // sémantiquement, auteurs répétés. Persisté pour audit /admin.
+  skeletonViolations?: Array<{ kind: string; summary: string }>;
 };
 
 export type SessionRecord = SessionMeta | TurnRecord;
@@ -42,8 +59,11 @@ export function getStorageDir(): string {
 }
 
 function fileFor(id: string): string {
-  // Sanity check : empêche les ../ etc.
-  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("invalid session id");
+  // Sanity check : empêche les ../ etc., et borne la longueur (Q3) — un
+  // client pouvait envoyer un id de 10K chars valides au charset, ce qui
+  // créait des paths absurdes sur disque. randomUUID-truncated fait 16
+  // chars, on autorise jusqu'à 64 pour la marge.
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw new Error("invalid session id");
   return join(getStorageDir(), `${id}.jsonl`);
 }
 

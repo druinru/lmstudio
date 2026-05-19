@@ -1,11 +1,45 @@
+import * as fs from "node:fs";
 import * as http from "node:http";
+import * as path from "node:path";
+import * as os from "node:os";
 import { spawn } from "node:child_process";
 import { networkInterfaces } from "node:os";
 import type { AddressInfo } from "node:net";
+
+// ─── Debug logging ────────────────────────────────────────────────────────
+// One JSON line per event, written to ~/.lmstudio/livre-heros-debug.log.
+// Cross-platform via os.homedir() (works on Windows: C:\Users\<user>\.lmstudio\).
+// Fallback chain if the primary dir isn't writable.
+function resolveLogDir(): string {
+  const candidates = [
+    path.join(os.homedir(), ".lmstudio"),
+    os.tmpdir(),
+    os.homedir(),
+  ];
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch { /* try next */ }
+  }
+  return os.tmpdir();
+}
+const DBG_LOG = path.join(resolveLogDir(), "livre-heros-debug.log");
+function dbg(scope: string, payload?: unknown): void {
+  try {
+    const line = `[${new Date().toISOString()}] [${scope}] ${
+      payload === undefined ? "" : JSON.stringify(payload)
+    }\n`;
+    fs.appendFileSync(DBG_LOG, line);
+  } catch { /* never let logging break the server */ }
+}
+dbg("web.module-loaded", { logFile: DBG_LOG, pid: process.pid });
 import {
   createSession,
   forgetSession,
   getOrResume,
+  getSessionProgress,
   runTurnStreaming,
   type SessionConfig,
   type StreamEvent,
@@ -134,6 +168,24 @@ export async function startWebServer(args: {
 
       if (req.method === "GET" && url === "/sessions") {
         send(res, 200, { sessions: listSessions() });
+        return;
+      }
+
+      // État courant d'une session : cartes consommées / restantes /
+      // prochaine carte attendue. Source de vérité côté serveur — la UI
+      // peut afficher « Carte 3/5 » sans deviner.
+      if (req.method === "GET" && url.startsWith("/api/sessions/") && url.endsWith("/state")) {
+        const id = decodeURIComponent(url.slice("/api/sessions/".length, url.length - "/state".length));
+        if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) { send(res, 400, { error: "bad id" }); return; }
+        // S'assure que la session est résidente en mémoire pour calculer
+        // sur les messages complets (sinon getSessionProgress retourne null).
+        const loaded = loadFromDisk(id);
+        if (!loaded) { send(res, 404, { error: "session not found" }); return; }
+        const { filtered } = buildSystemPrompt(loaded.meta.notion, loaded.meta.sujet);
+        getOrResume({ id, corpus: filtered, cfg: args.cfg });
+        const progress = getSessionProgress(id);
+        if (!progress) { send(res, 500, { error: "could not compute progress" }); return; }
+        send(res, 200, progress);
         return;
       }
 
@@ -368,7 +420,7 @@ export async function startWebServer(args: {
 
       if (req.method === "POST" && url === "/resume") {
         const body = await readBody(req, 4 * 1024);
-        const { sessionId } = JSON.parse(body) as { sessionId?: string };
+        const { sessionId } = JSON.parse(body || "{}") as { sessionId?: string };
         if (!sessionId) { send(res, 400, { error: "sessionId required" }); return; }
         const loaded = loadFromDisk(sessionId);
         if (!loaded) { send(res, 404, { error: "not found" }); return; }
@@ -392,9 +444,20 @@ export async function startWebServer(args: {
           notion?: string;
           sujet?: string;
         };
-        const notion = (parsed.notion ?? args.defaultNotion).trim().toLowerCase();
+        const requestedNotion = (parsed.notion ?? args.defaultNotion).trim().toLowerCase();
         const sujet = parsed.sujet ?? args.defaultSujet;
-        const { prompt, filtered } = buildSystemPrompt(notion, sujet);
+        // Garde-fou : si la notion demandée filtre à 0 citation (slug
+        // inconnu, ou notion réelle mais corpus vide), on refuse plutôt
+        // que de partir sur un corpus vide en silence. Bug observé
+        // 2026-05-18 : un LLM appelait le tool avec notion="config".
+        const { prompt, filtered } = buildSystemPrompt(requestedNotion, sujet);
+        if (filtered.length === 0) {
+          send(res, 400, {
+            error: `Notion « ${requestedNotion} » inconnue ou sans citations dans le corpus. Notions valides : liberte, conscience, devoir, etat, justice, verite, raison, bonheur, art, langage, nature, religion, science, technique, temps, travail, inconscient.`,
+          });
+          return;
+        }
+        const notion = requestedNotion;
         const state = createSession({
           id: parsed.sessionId,
           systemPrompt: prompt,
@@ -413,19 +476,34 @@ export async function startWebServer(args: {
       }
 
       if (req.method === "POST" && url === "/stream") {
+        const streamT0 = Date.now();
         const body = await readBody(req, 64 * 1024);
-        const parsed = JSON.parse(body) as { sessionId?: string; user_message?: string };
-        if (!parsed.sessionId) { send(res, 400, { error: "sessionId required" }); return; }
+        const parsed = JSON.parse(body || "{}") as { sessionId?: string; user_message?: string };
+        dbg("stream.request", {
+          sessionId: parsed.sessionId,
+          userMsgLength: parsed.user_message?.length ?? 0,
+          userMsgPreview: parsed.user_message?.slice(0, 80),
+        });
+
+        if (!parsed.sessionId) { dbg("stream.400", { reason: "sessionId required" }); send(res, 400, { error: "sessionId required" }); return; }
         const loaded = loadFromDisk(parsed.sessionId);
-        if (!loaded) { send(res, 404, { error: "session not found" }); return; }
+        if (!loaded) { dbg("stream.404", { sessionId: parsed.sessionId }); send(res, 404, { error: "session not found" }); return; }
         const { filtered } = buildSystemPrompt(loaded.meta.notion, loaded.meta.sujet);
         const state = getOrResume({ id: parsed.sessionId, corpus: filtered, cfg: args.cfg });
-        if (!state) { send(res, 500, { error: "could not resume" }); return; }
+        if (!state) { dbg("stream.500", { reason: "could not resume", sessionId: parsed.sessionId }); send(res, 500, { error: "could not resume" }); return; }
 
         // Si pas de message et pas encore de turns → opening synthétique
         const hasUserTurns = state.messages.some((m) => m.role === "user");
         const userMsg = (parsed.user_message && parsed.user_message.trim()) || (hasUserTurns ? "" : "[Démarre l'histoire.]");
-        if (!userMsg) { send(res, 400, { error: "user_message required" }); return; }
+        if (!userMsg) { dbg("stream.400", { reason: "user_message required" }); send(res, 400, { error: "user_message required" }); return; }
+
+        dbg("stream.starting-llm", {
+          sessionId: parsed.sessionId,
+          userMsgLength: userMsg.length,
+          messagesInContext: state.messages.length,
+          cfgModel: state.cfg.model,
+          cfgHost: state.cfg.host,
+        });
 
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
@@ -439,22 +517,55 @@ export async function startWebServer(args: {
         // Keepalive ping pour éviter que des proxies ferment la conn
         const ping = setInterval(() => res.write(": ping\n\n"), 15000);
 
+        let tokenCount = 0;
+        let attemptCount = 0;
         try {
           await runTurnStreaming(parsed.sessionId, userMsg, (e: StreamEvent) => {
-            if (e.kind === "attempt-start") sse("attempt-start", { attempt: e.attempt });
-            else if (e.kind === "token") sse("token", { tok: e.tok });
-            else if (e.kind === "retry") sse("retry", { attempt: e.attempt, reasons: e.reasons });
-            else if (e.kind === "done") sse("done", {
-              attempts: e.result.attempts,
-              citations: {
-                total: e.result.totalQuotes,
-                ok: e.result.matched,
+            if (e.kind === "attempt-start") {
+              attemptCount = e.attempt;
+              dbg("stream.attempt-start", { attempt: e.attempt, sessionId: parsed.sessionId });
+              sse("attempt-start", { attempt: e.attempt });
+            }
+            else if (e.kind === "token") { tokenCount++; sse("token", { tok: e.tok }); }
+            else if (e.kind === "retry") {
+              dbg("stream.retry", { attempt: e.attempt, kinds: e.kinds, reasons: e.reasons });
+              sse("retry", { attempt: e.attempt, reasons: e.reasons, kinds: e.kinds });
+            }
+            else if (e.kind === "patched") {
+              dbg("stream.patched", { fromLen: e.from?.length ?? 0, toLen: e.to?.length ?? 0 });
+              sse("patched", { content: e.content, from: e.from, to: e.to });
+            }
+            else if (e.kind === "done") {
+              dbg("stream.done", {
+                attempts: e.result.attempts.length,
+                citations_total: e.result.totalQuotes,
+                citations_ok: e.result.matched,
                 hors_corpus: e.result.finalFaulty.length,
-              },
-            });
+                durationMs: Date.now() - streamT0,
+                tokenCount,
+              });
+              sse("done", {
+                attempts: e.result.attempts,
+                citations: {
+                  total: e.result.totalQuotes,
+                  ok: e.result.matched,
+                  hors_corpus: e.result.finalFaulty.length,
+                },
+              });
+            }
           });
         } catch (err) {
-          sse("error", { error: err instanceof Error ? err.message : String(err) });
+          const msg = err instanceof Error ? err.message : String(err);
+          const stack = err instanceof Error ? err.stack?.split("\n").slice(0, 10) : undefined;
+          dbg("stream.ERROR", {
+            sessionId: parsed.sessionId,
+            attemptCount,
+            tokenCount,
+            durationMs: Date.now() - streamT0,
+            error: msg,
+            stack,
+          });
+          sse("error", { error: msg });
         } finally {
           clearInterval(ping);
           res.end();
@@ -472,14 +583,64 @@ export async function startWebServer(args: {
 
       res.writeHead(404); res.end();
     } catch (e) {
-      send(res, 500, { error: e instanceof Error ? e.message : String(e) });
+      const msg = e instanceof Error ? e.message : String(e);
+      const stack = e instanceof Error ? e.stack?.split("\n").slice(0, 10) : undefined;
+      dbg("http.handler.ERROR", {
+        url: req.url,
+        method: req.method,
+        error: msg,
+        stack,
+      });
+      send(res, 500, { error: msg });
     }
+  });
+
+  // Catch process-level errors that would otherwise silently kill the
+  // server. These are the most diagnostic logs when the server "dies"
+  // without warning.
+  server.on("error", (err) => {
+    dbg("server.error-event", { error: err.message, code: (err as any).code });
+  });
+  process.on("uncaughtException", (err) => {
+    dbg("process.uncaughtException", {
+      error: err.message,
+      stack: err.stack?.split("\n").slice(0, 10),
+    });
+  });
+  process.on("unhandledRejection", (reason) => {
+    dbg("process.unhandledRejection", {
+      reason: reason instanceof Error ? reason.message : String(reason),
+      stack: reason instanceof Error ? reason.stack?.split("\n").slice(0, 10) : undefined,
+    });
+  });
+
+  // Catch external kills (LM Studio sending SIGTERM, OS shutdown, etc.).
+  // SIGKILL is uncatchable — its absence from the logs when the process
+  // dies = "killed -9 by parent or OS".
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP", "SIGUSR1", "SIGUSR2"] as const) {
+    process.on(sig, () => {
+      dbg(`process.${sig}`, { pid: process.pid, note: "external signal received — server about to die" });
+      // We don't exit here — let the default behaviour run. The log line
+      // gives us proof that this was an external kill, not an internal
+      // crash.
+    });
+  }
+  process.on("beforeExit", (code) => dbg("process.beforeExit", { code, pid: process.pid }));
+  process.on("exit", (code) => {
+    // synchronous-only at this point. fs.appendFileSync still works.
+    try {
+      fs.appendFileSync(
+        DBG_LOG,
+        `[${new Date().toISOString()}] [process.exit] {"code":${code},"pid":${process.pid}}\n`,
+      );
+    } catch { /* swallow — process is dying anyway */ }
   });
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(args.port, args.bindHost, () => resolve());
   });
+  dbg("server.listening", { host: args.bindHost, port: args.port });
 
   const addr = server.address() as AddressInfo;
   const port = addr.port;
@@ -568,7 +729,10 @@ function buildPlayPage(meta: { defaultNotion: string; defaultSujet: string }): s
   .turn.skeleton-req { background:#fffbeb; border-color:#f0d99a; border-left:4px solid #ad6800; font-style:italic; color:var(--retry); }
   .turn em { font-style:italic; color:#444; }
   .turn strong { font-weight:600; }
-  .typing { color:var(--muted); font-style:italic; }
+  .typing { color:var(--muted); font-style:italic; display:flex; align-items:center; gap:10px; }
+  .spinner { width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent);
+    border-radius:50%; animation:spin 0.8s linear infinite; flex-shrink:0; }
+  @keyframes spin { to { transform:rotate(360deg); } }
   .resumed-banner { background:#e8f5e9; border:1px solid #c8e6c9; color:#1b5e20;
     padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:8px; }
   .composer { position:fixed; bottom:0; left:0; right:0; padding:14px 16px; background:rgba(247,245,239,0.96);
@@ -753,14 +917,20 @@ async function streamTurn(userMessage, opts) {
   turnBox.appendChild(statusLine);
   chat.appendChild(turnBox);
 
+  // Spinner + label de temps écoulé jusqu'au 1er token streamé. Le label
+  // est mis à jour toutes les 500ms par tickTimer ; le spinner CSS tourne
+  // indépendamment via animation keyframes (pas de JS dans la boucle).
   let waiting = el("div", { class: "typing" });
+  const waitingSpinner = el("div", { class: "spinner" });
+  const waitingLabel = el("span", null, "Le narrateur réfléchit… 0s");
+  waiting.appendChild(waitingSpinner);
+  waiting.appendChild(waitingLabel);
   const startedAt = Date.now();
-  waiting.textContent = "Le narrateur réfléchit… 0s";
   body.appendChild(waiting);
   const tickTimer = setInterval(() => {
     if (!waiting.isConnected) return;
     const s = Math.round((Date.now() - startedAt) / 1000);
-    waiting.textContent = "Le narrateur réfléchit… " + s + "s";
+    waitingLabel.textContent = "Le narrateur réfléchit… " + s + "s";
   }, 500);
   window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 
@@ -805,25 +975,49 @@ async function streamTurn(userMessage, opts) {
 
       if (evt === "attempt-start") {
         attempt = payload.attempt;
-        if (attempt === 1) {
-          clearInterval(tickTimer);
-          if (waiting.isConnected) body.removeChild(waiting);
-          waiting = null;
-        }
+        // NE PAS retirer le spinner ici : attempt-start est émis AVANT
+        // que streamComplete soit appelé, donc bien avant le 1er token.
+        // Le spinner doit rester visible tant que le LLM réfléchit
+        // (parfois 10-20s sur Qwen3-14B). C'est le handler 'token'
+        // ci-dessous qui le retire, à l'arrivée effective du 1er token.
       } else if (evt === "token") {
         if (waiting && waiting.isConnected) { clearInterval(tickTimer); body.removeChild(waiting); waiting = null; }
         buffer += payload.tok;
         repaintBody(buffer);
         window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
       } else if (evt === "retry") {
+        // Message honnête : on précise la nature de la faute (état ou
+        // citation) — avant on disait toujours « citation hors corpus »
+        // alors que la majorité des retries observés sont des fautes
+        // d'état (le modèle têtu sur le numéro d'opération).
+        // Message honnête sur la nature de la révision. On compose le
+        // label selon les types de violation détectés (peut cumuler
+        // citation hallucinée + état + squelette).
+        const ks = payload.kinds || ["citation"];
+        const labels = [];
+        if (ks.includes("citation")) labels.push("citation hors corpus");
+        if (ks.includes("state")) labels.push("état d'avancement");
+        if (ks.includes("skeleton")) labels.push("squelette mal aligné");
+        const kindLabel = labels.length > 0 ? labels.join(" + ") : "vérification";
         statusLine.style.display = "inline-block";
-        statusLine.textContent = "↻ Vérificateur : citation hors corpus détectée — révision " + (payload.attempt - 1) + " en cours… " +
-          (payload.reasons && payload.reasons.length ? "(" + payload.reasons[0] + ")" : "");
-        // Reset le buffer : le retry rejoue depuis zéro
+        statusLine.textContent = "↻ Vérificateur : " + kindLabel + " — révision " + (payload.attempt - 1) +
+          (payload.reasons && payload.reasons.length ? " (" + payload.reasons[0] + ")" : "");
         buffer = "";
         repaintBody("");
-        const reWaiting = el("div", { class: "typing" }, "Reprise du narrateur…");
+        const reWaiting = el("div", { class: "typing" },
+          el("div", { class: "spinner" }),
+          el("span", null, "Reprise du narrateur (révision " + (payload.attempt - 1) + ")…"));
         body.appendChild(reWaiting);
+      } else if (evt === "patched") {
+        // Le serveur a corrigé l'étiquette « Opération N/5 — carte » que
+        // le modèle n'arrivait pas à écrire juste, même après retries.
+        // On repeint avec la version corrigée et on log un badge.
+        buffer = payload.content;
+        repaintBody(buffer);
+        const patchBadge = el("div", { class: "check retry" });
+        patchBadge.textContent = "✎ Étiquette corrigée par le serveur : "
+          + (payload.from || "—") + " → " + (payload.to || "—");
+        turnBox.appendChild(patchBadge);
       } else if (evt === "done") {
         finalCitations = payload.citations;
         finalAttempts = payload.attempts;

@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { complete, type ChatMessage } from "./llm";
 import { NOTIONS, canonicalNotion, normalizeNotion } from "./data/notions";
-import { norm, lev } from "./verifier";
+import { norm, lev, MATCH_THRESHOLD } from "./verifier";
+import { extractJson } from "./json-utils";
 import type { SessionConfig } from "./session";
 import type { Citation } from "./corpus";
 
@@ -15,9 +16,53 @@ const WIKISOURCE_API = "https://fr.wikisource.org/w/api.php";
 
 // ----- HTTP helper natif (pas de dépendance mAIfetch) -----
 
+// S1 — Garde-fou SSRF. Avant 2026-05, /api/corpus/<id>/add-source acceptait
+// n'importe quelle URL fournie par un utilisateur LAN, qui partait dans
+// httpsGet sans validation. Avec le bind par défaut sur 0.0.0.0, un voisin
+// pouvait scanner les services internes (192.168.x.x, 127.0.0.1, 169.254…)
+// en se servant du plugin comme proxy SSRF. On filtre ici les IP
+// littérales privées / loopback / link-local / multicast avant connexion
+// ET à chaque redirect. (Les DNS publics qui résolvent vers du privé
+// passent encore : c'est un trade-off — il faudrait résoudre + valider la
+// résolution avant de connecter, mais ça change l'API en async.)
+function isBlockedHost(host: string): string | null {
+  const h = host.toLowerCase();
+  // Hostnames spéciaux
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return "loopback";
+  // IPv4 littérale ?
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const [a, b] = m.slice(1, 5).map((x) => parseInt(x, 10));
+    if (a === 10) return "RFC1918 10/8";
+    if (a === 127) return "loopback 127/8";
+    if (a === 0) return "0.0.0.0/8";
+    if (a === 169 && b === 254) return "link-local 169.254/16";
+    if (a === 172 && b >= 16 && b <= 31) return "RFC1918 172.16/12";
+    if (a === 192 && b === 168) return "RFC1918 192.168/16";
+    if (a >= 224 && a <= 239) return "multicast 224/4";
+    if (a >= 240) return "reserved 240/4";
+  }
+  // IPv6 littérale ?
+  if (h.startsWith("[") && h.endsWith("]")) {
+    const ip = h.slice(1, -1);
+    if (ip === "::1" || ip === "::") return "IPv6 loopback";
+    if (ip.startsWith("fc") || ip.startsWith("fd")) return "IPv6 ULA";
+    if (ip.startsWith("fe80")) return "IPv6 link-local";
+  }
+  return null;
+}
+
 function httpsGet(url: string, timeoutMs = 15000, redirectsLeft = 3): Promise<{ status: number; body: string; finalUrl: string }> {
   return new Promise((resolve, reject) => {
-    const isHttps = url.startsWith("https:");
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { return reject(new Error("URL invalide")); }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return reject(new Error("Protocole non supporté"));
+    }
+    const blocked = isBlockedHost(parsed.hostname);
+    if (blocked) return reject(new Error(`Host bloqué (${blocked}) — SSRF prévenu`));
+
+    const isHttps = parsed.protocol === "https:";
     const client = isHttps ? https : http;
     const req = client.get(url, {
       headers: {
@@ -80,7 +125,9 @@ export async function fetchWikisourcePage(title: string): Promise<{ title: strin
   const data = JSON.parse(body) as { parse?: { title: string; text?: { "*": string } } };
   if (!data.parse?.text) throw new Error("page introuvable");
   const html = data.parse.text["*"];
-  const text = htmlToCleanText(html);
+  // htmlToParagraphs préserve les sauts de paragraphe (htmlToCleanText, sa
+  // variante one-liner, était cassée et inutilisée — supprimée 2026-05).
+  const text = htmlToParagraphs(html).join("\n\n");
   return {
     title: data.parse.title,
     url: `https://fr.wikisource.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
@@ -101,25 +148,9 @@ function stripHtml(s: string): string {
     .trim();
 }
 
-function htmlToCleanText(html: string): string {
-  // Supprime les blocs non textuels (scripts, références numérotées, navboxes Wikisource).
-  let s = html;
-  s = s.replace(/<style[\s\S]*?<\/style>/gi, "");
-  s = s.replace(/<script[\s\S]*?<\/script>/gi, "");
-  s = s.replace(/<sup[\s\S]*?<\/sup>/gi, ""); // notes en exposant
-  s = s.replace(/<table[\s\S]*?<\/table>/gi, ""); // tableaux de nav
-  s = s.replace(/<!--[\s\S]*?-->/g, "");
-  // Convertit les <br> et fins de bloc en sauts de ligne.
-  s = s.replace(/<\/(p|div|li|h[1-6])>/gi, "\n");
-  s = s.replace(/<br\s*\/?>/gi, "\n");
-  s = stripHtml(s);
-  // Re-normalise les sauts de ligne (stripHtml a tout collapsé).
-  // En fait stripHtml fait \s+→" ", donc on perd les \n. On corrige : on insère
-  // des marqueurs avant stripHtml.
-  return s;
-}
-
-// Variante plus respectueuse des sauts de ligne pour le LLM.
+// Convertit le HTML d'une page Wikisource en paragraphes lisibles,
+// en préservant les coupes de bloc (utile pour passer au LLM
+// extractCandidates et au scan glissant verifyQuoteAtUrl).
 function htmlToParagraphs(html: string): string[] {
   let s = html;
   s = s.replace(/<style[\s\S]*?<\/style>/gi, "");
@@ -334,7 +365,8 @@ export type VerifySourceResult =
   | { ok: true; bestDist: number; matchedSnippet: string }
   | { ok: false; reason: string; bestDist?: number; bestSnippet?: string };
 
-const MATCH_THRESHOLD = 0.18; // même seuil que le verifier narrateur
+// MATCH_THRESHOLD est importé depuis verifier.ts pour garantir que le
+// narrateur et le vérificateur de 2e source utilisent la même barre.
 
 export async function verifyQuoteAtUrl(args: {
   url: string;
@@ -435,22 +467,4 @@ export function computeNotionStats(allCitations: Citation[]): NotionStats[] {
   return out;
 }
 
-// ----- JSON tolerant parser -----
-
-function extractJson(raw: string): Record<string, unknown> | null {
-  const cleaned = raw.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
-  const start = cleaned.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0;
-  for (let i = start; i < cleaned.length; i++) {
-    if (cleaned[i] === "{") depth++;
-    else if (cleaned[i] === "}") {
-      depth--;
-      if (depth === 0) {
-        try { return JSON.parse(cleaned.slice(start, i + 1)) as Record<string, unknown>; }
-        catch { return null; }
-      }
-    }
-  }
-  return null;
-}
+// extractJson est mutualisé dans src/json-utils.ts (partagé avec sujets.ts).
