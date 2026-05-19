@@ -3,3 +3,32 @@ dist/
 .lmstudio/
 *.log
 .DS_Store
+.claude/
+
+# OS metadata
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# AI assistant data (per-project caches, settings, sessions)
+.aider*
+.cursor/
+.cursorrules
+.continue/
+.codeium/
+.cody/
+.windsurf/
+.copilot/
+.tabnine
+.tabnine_*
+
+# Secrets
+.env
+.env.*
+.envrc

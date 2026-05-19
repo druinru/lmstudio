@@ -1,0 +1,34 @@
+node_modules/
+dist/
+*.log
+.lmstudio/
+.claude/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# AI assistant data (per-project caches, settings, sessions)
+.aider*
+.cursor/
+.cursorrules
+.continue/
+.codeium/
+.cody/
+.windsurf/
+.copilot/
+.tabnine
+.tabnine_*
+
+# Secrets
+.env
+.env.*
+.envrc

@@ -26,3 +26,30 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Heavy doc-validation variant — kept aside, work-in-progress, not for publication
+validate-doc/
+
+# OS metadata
+desktop.ini
+
+# Editor / IDE
+*.swp
+*.swo
+*~
+
+# AI assistant data (per-project caches, settings, sessions)
+.claude/
+.aider*
+.cursor/
+.cursorrules
+.continue/
+.codeium/
+.cody/
+.windsurf/
+.copilot/
+.tabnine
+.tabnine_*
+
+# Secrets
+.envrc
