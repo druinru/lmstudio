@@ -1,7 +1,0 @@
-{
-  "type": "plugin",
-  "runner": "node",
-  "owner": "zexigh",
-  "name": "validate",
-  "revision": 1
-}
