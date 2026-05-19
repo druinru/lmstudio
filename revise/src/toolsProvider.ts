@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
 import { tool, text, type ToolsProviderController } from "@lmstudio/sdk";
@@ -12,6 +13,7 @@ import {
   findCard,
   findDeckCandidates,
   gradeCurrent,
+  listAvailableDeckNames,
   listDecks,
   resolveDeckName,
   startSession,
@@ -524,6 +526,7 @@ export async function toolsProvider(ctl: ToolsProviderController) {
           deck,
           parsed.meta.deck_title ?? deck,
           today,
+        paths.legacyStatePath,
         );
         const eligible = eligibleCards(parsed);
         const ids = dueCardIds(eligible, state, today).slice(0, sessionMaxCards);
@@ -840,10 +843,124 @@ export async function toolsProvider(ctl: ToolsProviderController) {
   void reviseGrade;
   void reviseAbort;
   void reviseOpenHtml;
+
+  const reviseReset = tool({
+    name: "revise_reset",
+    description: text`
+      Reset SRS progression for a deck (or for all decks). Deletes the
+      \`state.json\` + \`session.json\` files at both the deported
+      location (\`~/.lmstudio/revise-state/...\`) and the legacy
+      location (next to \`cards.md\`), so the next session starts from
+      scratch with every card "new".
+
+      PROTOCOL — destructive action, use a two-step confirm:
+        1. First call WITHOUT \`confirm\` (or \`confirm: false\`) to get
+           a preview of which files would be deleted. Show the list to
+           the student verbatim and ask for explicit confirmation.
+        2. Only after the student says yes, call again with
+           \`confirm: true\` to actually delete.
+
+      Pass \`deck\` to scope to a single deck. Omit \`deck\` to reset
+      ALL decks for the current student. NEVER call this with
+      \`confirm: true\` on the first invocation — always preview first.
+    `,
+    parameters: {
+      deck: z
+        .string()
+        .optional()
+        .describe(
+          "Deck name. Omit to reset ALL decks for the current student.",
+        ),
+      confirm: z
+        .boolean()
+        .optional()
+        .describe(
+          "When true, actually delete the files. Default false = preview only.",
+        ),
+    },
+    implementation: async (args, ctx) => {
+      const confirm = args.confirm === true;
+      try {
+        let deckNames: string[];
+        if (args.deck) {
+          const r = await resolveDeckName(revisePath, eleve, args.deck);
+          if (!r.resolved) {
+            return {
+              error: `Deck not found: "${args.deck}". Available: ${r.available.join(", ") || "(none)"}.`,
+            };
+          }
+          deckNames = [r.resolved];
+        } else {
+          deckNames = await listAvailableDeckNames(revisePath, eleve);
+        }
+
+        const targets: { deck: string; files: string[] }[] = [];
+        for (const deck of deckNames) {
+          const paths = deckPaths(revisePath, eleve, deck);
+          const files: string[] = [];
+          for (const candidate of [
+            paths.statePath,
+            paths.sessionPath,
+            paths.legacyStatePath,
+            paths.legacySessionPath,
+          ]) {
+            try {
+              await fs.access(candidate);
+              files.push(candidate);
+            } catch { /* doesn't exist, skip */ }
+          }
+          if (files.length > 0) targets.push({ deck, files });
+        }
+
+        if (targets.length === 0) {
+          ctx.status("Aucun state à effacer.");
+          return {
+            deleted: false,
+            message:
+              "Aucun state n'a été trouvé à effacer — pas de progression enregistrée pour ce(s) deck(s).",
+          };
+        }
+
+        if (!confirm) {
+          const totalFiles = targets.reduce((n, t) => n + t.files.length, 0);
+          ctx.status(`Preview — ${targets.length} deck(s), ${totalFiles} fichier(s) à effacer.`);
+          return {
+            preview: true,
+            decks_to_reset: targets.map((t) => t.deck),
+            files_to_delete: targets.flatMap((t) => t.files),
+            message: `Cette action va effacer la progression de ${targets.length} deck(s) — ${totalFiles} fichier(s) au total. Cite la liste \`decks_to_reset\` à l'élève et demande sa confirmation explicite avant de rappeler \`revise_reset\` avec \`confirm: true\`.`,
+            directive:
+              "NE PAS appeler revise_reset avec confirm=true sans l'aval explicite de l'élève.",
+          };
+        }
+
+        let deletedCount = 0;
+        for (const t of targets) {
+          for (const f of t.files) {
+            try {
+              await fs.unlink(f);
+              deletedCount++;
+            } catch { /* file vanished between access and unlink — fine */ }
+          }
+        }
+        ctx.status(`Reset terminé — ${deletedCount} fichier(s) effacé(s).`);
+        return {
+          deleted: true,
+          files_deleted: deletedCount,
+          decks_reset: targets.map((t) => t.deck),
+          message: `Progression effacée pour ${targets.length} deck(s). Au prochain \`revise_start_session\` ou \`revise_open_session\`, toutes les cartes redémarrent à zéro.`,
+        };
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
+    },
+  });
+
   return [
     reviseListDecks,
     reviseFind,
     reviseOpenSession,
     reviseProgress,
+    reviseReset,
   ];
 }

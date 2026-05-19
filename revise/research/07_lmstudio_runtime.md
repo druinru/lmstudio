@@ -34,15 +34,15 @@ Détails ci-dessous, avec citations exactes.
 
 | Source | Chemin / URL | Lignes pertinentes |
 |---|---|---|
-| Plugin `js-code-sandbox` (officiel LMS) | `/Users/zexigh/Sources/plugins/examples/hub/js-code-sandbox/src/{index.ts,toolsProvider.ts,findLMStudioHome.ts}` | toutes |
-| Plugin `wikipedia` (officiel LMS) | `/Users/zexigh/Sources/plugins/examples/hub/wikipedia/src/toolsProvider.ts` | toutes |
-| Plugin `dice` (officiel LMS) | `/Users/zexigh/Sources/plugins/examples/hub/dice/src/toolsProvider.ts` | toutes |
-| Plugin `remote-lmstudio` (officiel LMS) | `/Users/zexigh/Sources/plugins/examples/hub/remote-lmstudio/src/generator.ts` | toutes |
-| Manifest `js-code-sandbox` | `/Users/zexigh/Sources/plugins/examples/hub/js-code-sandbox/manifest.json` | toutes |
-| Manifest `wikipedia` | `/Users/zexigh/Sources/plugins/examples/hub/wikipedia/manifest.json` | toutes |
-| **Types SDK** | `/Users/zexigh/Sources/plugins/my-plugins/filesystem/node_modules/@lmstudio/sdk/dist/index.d.ts` (v1.5.0) | détail ci-dessous |
-| Recherche pré-existante | `/Users/zexigh/Sources/plugins/my-plugins/research/js-code-sandbox.md` | toutes |
-| Plugin local `filesystem` (référence pour 2-step write) | `/Users/zexigh/Sources/plugins/my-plugins/filesystem/src/{toolsProvider.ts,fsTools.ts}` | lignes 77–137 de `toolsProvider.ts`, 88–137 de `fsTools.ts` |
+| Plugin `js-code-sandbox` (officiel LMS) | `<lmstudio-plugins>/examples/hub/js-code-sandbox/src/{index.ts,toolsProvider.ts,findLMStudioHome.ts}` | toutes |
+| Plugin `wikipedia` (officiel LMS) | `<lmstudio-plugins>/examples/hub/wikipedia/src/toolsProvider.ts` | toutes |
+| Plugin `dice` (officiel LMS) | `<lmstudio-plugins>/examples/hub/dice/src/toolsProvider.ts` | toutes |
+| Plugin `remote-lmstudio` (officiel LMS) | `<lmstudio-plugins>/examples/hub/remote-lmstudio/src/generator.ts` | toutes |
+| Manifest `js-code-sandbox` | `<lmstudio-plugins>/examples/hub/js-code-sandbox/manifest.json` | toutes |
+| Manifest `wikipedia` | `<lmstudio-plugins>/examples/hub/wikipedia/manifest.json` | toutes |
+| **Types SDK** | `<lmstudio-plugins>/my-plugins/filesystem/node_modules/@lmstudio/sdk/dist/index.d.ts` (v1.5.0) | détail ci-dessous |
+| Recherche pré-existante | `<lmstudio-plugins>/my-plugins/research/js-code-sandbox.md` | toutes |
+| Plugin local `filesystem` (référence pour 2-step write) | `<lmstudio-plugins>/my-plugins/filesystem/src/{toolsProvider.ts,fsTools.ts}` | lignes 77–137 de `toolsProvider.ts`, 88–137 de `fsTools.ts` |
 
 Ancres clés du `index.d.ts` (ligne **L** dans `index.d.ts` = preuve directe) :
 
@@ -343,7 +343,7 @@ Liste des tests minimaux pour valider que les hypothèses §7 et §8 tiennent en
 | T-RT-6 | `revise_open_session` ouvre le navigateur sur Mac et Linux | M2.5 | Browser ouvert, session active |
 | T-RT-7 | SPA peut fetch sur la même origine (CORS implicite) | M2.5 | Pas d'erreur CORS dans la console navigateur |
 
-Ces tests ne demandent pas d'infrastructure spécifique — ils tournent sur le poste local + le banc Linux (`laure@192.168.1.59`) déjà utilisé pour les autres plugins.
+Ces tests ne demandent pas d'infrastructure spécifique — ils tournent sur le poste local + le banc Linux (`user@mac-test`) déjà utilisé pour les autres plugins.
 
 ### 9.3 Conséquences sur le débat ouvert `filesystem` 2-step write
 

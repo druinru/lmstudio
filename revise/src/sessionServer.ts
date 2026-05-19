@@ -6,6 +6,7 @@ import type { Card, ParsedDeck, DeckState, Quality } from "./types";
 import { readCardsFile } from "./cardsFile";
 import { readState, writeState, ensureCardEntry } from "./stateFile";
 import { isDue, review, todayISO } from "./srs";
+import { deckPaths as sharedDeckPaths } from "./sessions";
 
 export type ServerCard = {
   id: string;
@@ -71,12 +72,10 @@ export type OpenSessionOptions = {
   verifyAnswer?: VerifyFunc;
 };
 
+// Local subset of sessions.ts/deckPaths — keeps cardsPath fallback to
+// bundled sample-decks and the deported state path consistent.
 function deckPaths(revisePath: string, eleve: string, deck: string) {
-  const root = path.join(revisePath, eleve, "decks", deck);
-  return {
-    cardsPath: path.join(root, "cards.md"),
-    statePath: path.join(root, "state.json"),
-  };
+  return sharedDeckPaths(revisePath, eleve, deck);
 }
 
 function eligibleCards(parsed: ParsedDeck): Card[] {
@@ -149,6 +148,7 @@ export async function openSession(opts: OpenSessionOptions): Promise<SessionResu
     opts.deck,
     parsed.meta.deck_title ?? opts.deck,
     today,
+    paths.legacyStatePath,
   );
   const eligible = eligibleCards(parsed);
   const queueIds = dueCardIds(eligible, state, today).slice(0, opts.cap);

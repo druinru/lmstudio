@@ -1,4 +1,6 @@
 import * as fs from "node:fs/promises";
+import * as fsSync from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { Card, DeckState, ParsedDeck, Quality } from "./types";
 import { readCardsFile } from "./cardsFile";
@@ -8,9 +10,68 @@ import { isDue, review, todayISO } from "./srs";
 export type DeckPaths = {
   root: string;
   cardsPath: string;
+  // Deported state location — kept separate from the deck source so that
+  // bundled sample decks (read-only) don't pollute the install with state,
+  // and so that cloud-sync of cards.md isn't dirtied with SRS scribbles.
   statePath: string;
   sessionPath: string;
+  // Backward-compat: legacy location where state used to live next to
+  // cards.md. Read fallback only — new writes always go to statePath.
+  legacyStatePath: string;
+  legacySessionPath: string;
 };
+
+// Walk up from __dirname to find the plugin's bundled `sample-decks/`
+// directory. Works regardless of OS or install layout.
+function findBundledSampleDecksDir(): string | null {
+  let dir = __dirname;
+  for (let i = 0; i < 10; i++) {
+    const candidate = path.join(dir, "sample-decks");
+    if (fsSync.existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+// State / session live under ~/.lmstudio/revise-state/<eleve>/<deck>/.
+// Cross-platform via os.homedir() which gives `C:\Users\<user>` on Windows.
+function deportedStateRoot(eleve: string, deck: string): string {
+  return path.join(os.homedir(), ".lmstudio", "revise-state", eleve, deck);
+}
+
+// Returns the names of all decks available — user's, bundled samples, both.
+// User decks take precedence on name collision (their cards.md beats the
+// bundled version when the user has customised).
+export async function listAvailableDeckNames(
+  revisePath: string,
+  eleve: string,
+): Promise<string[]> {
+  const names = new Set<string>();
+  const userDecksDir = path.join(revisePath, eleve, "decks");
+  try {
+    const entries = await fs.readdir(userDecksDir, { withFileTypes: true });
+    for (const e of entries) if (e.isDirectory()) names.add(e.name);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+  const bundled = findBundledSampleDecksDir();
+  if (bundled) {
+    try {
+      const entries = fsSync.readdirSync(bundled, { withFileTypes: true });
+      for (const e of entries) {
+        if (e.isDirectory()) {
+          // Only add if the bundled deck has cards.md (skip empty folders).
+          if (fsSync.existsSync(path.join(bundled, e.name, "cards.md"))) {
+            names.add(e.name);
+          }
+        }
+      }
+    } catch { /* bundled missing or unreadable: fine, just user decks */ }
+  }
+  return [...names].sort();
+}
 
 export type DeckSummary = {
   name: string;
@@ -30,12 +91,28 @@ export type SessionFile = {
 };
 
 export function deckPaths(revisePath: string, eleve: string, deck: string): DeckPaths {
-  const root = path.join(revisePath, eleve, "decks", deck);
+  const userRoot = path.join(revisePath, eleve, "decks", deck);
+  const userCardsPath = path.join(userRoot, "cards.md");
+
+  // Cards: user's deck wins; fall back to bundled sample-decks if user
+  // doesn't have cards.md at that path.
+  let cardsPath = userCardsPath;
+  if (!fsSync.existsSync(userCardsPath)) {
+    const bundled = findBundledSampleDecksDir();
+    if (bundled) {
+      const bundledCards = path.join(bundled, deck, "cards.md");
+      if (fsSync.existsSync(bundledCards)) cardsPath = bundledCards;
+    }
+  }
+
+  const stateRoot = deportedStateRoot(eleve, deck);
   return {
-    root,
-    cardsPath: path.join(root, "cards.md"),
-    statePath: path.join(root, "state.json"),
-    sessionPath: path.join(root, "session.json"),
+    root: userRoot,
+    cardsPath,
+    statePath: path.join(stateRoot, "state.json"),
+    sessionPath: path.join(stateRoot, "session.json"),
+    legacyStatePath: path.join(userRoot, "state.json"),
+    legacySessionPath: path.join(userRoot, "session.json"),
   };
 }
 
@@ -44,17 +121,7 @@ export async function resolveDeckName(
   eleve: string,
   requested: string,
 ): Promise<{ resolved: string | null; available: string[] }> {
-  const decksDir = path.join(revisePath, eleve, "decks");
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = await fs.readdir(decksDir, { withFileTypes: true });
-  } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      return { resolved: null, available: [] };
-    }
-    throw e;
-  }
-  const available = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  const available = await listAvailableDeckNames(revisePath, eleve);
 
   // Fast path: exact match.
   if (available.includes(requested)) return { resolved: requested, available };
@@ -161,45 +228,41 @@ export async function listDecks(
   revisePath: string,
   eleve: string,
 ): Promise<{ decks: DeckSummary[]; warnings: string[] }> {
-  const decksDir = path.join(revisePath, eleve, "decks");
   const warnings: string[] = [];
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = await fs.readdir(decksDir, { withFileTypes: true });
-  } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      return { decks: [], warnings: [`No decks folder yet at ${decksDir}.`] };
-    }
-    throw e;
+  const names = await listAvailableDeckNames(revisePath, eleve);
+  if (names.length === 0) {
+    const decksDir = path.join(revisePath, eleve, "decks");
+    warnings.push(`No decks found at ${decksDir} or in the bundled sample-decks/.`);
+    return { decks: [], warnings };
   }
   const today = todayISO();
   const decks: DeckSummary[] = [];
-  for (const e of entries) {
-    if (!e.isDirectory()) continue;
-    const paths = deckPaths(revisePath, eleve, e.name);
+  for (const name of names) {
+    const paths = deckPaths(revisePath, eleve, name);
     try {
       const parsed = await readCardsFile(paths.cardsPath);
       const state = await readState(
         paths.statePath,
-        e.name,
-        parsed.meta.deck_title ?? e.name,
+        name,
+        parsed.meta.deck_title ?? name,
         today,
+        paths.legacyStatePath,
       );
       const eligible = eligibleCards(parsed);
       const ids = dueCardIds(eligible, state, today);
       decks.push({
-        name: e.name,
-        title: parsed.meta.deck_title ?? e.name,
+        name,
+        title: parsed.meta.deck_title ?? name,
         total_cards: eligible.length,
         cards_in_srs: Object.keys(state.cards).length,
         due_today: ids.length,
       });
       for (const w of parsed.warnings) {
-        warnings.push(`[${e.name}] ${w}`);
+        warnings.push(`[${name}] ${w}`);
       }
     } catch (err) {
       warnings.push(
-        `[${e.name}] could not load: ${err instanceof Error ? err.message : String(err)}`,
+        `[${name}] could not load: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -207,13 +270,25 @@ export async function listDecks(
   return { decks, warnings };
 }
 
-export async function readSession(sessionPath: string): Promise<SessionFile | null> {
+export async function readSession(
+  sessionPath: string,
+  legacyPath?: string,
+): Promise<SessionFile | null> {
   try {
     const text = await fs.readFile(sessionPath, "utf-8");
     return JSON.parse(text) as SessionFile;
   } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw e;
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    // Backwards-compat fallback (see readState comment).
+    if (legacyPath) {
+      try {
+        const text = await fs.readFile(legacyPath, "utf-8");
+        return JSON.parse(text) as SessionFile;
+      } catch (e2: unknown) {
+        if ((e2 as NodeJS.ErrnoException).code !== "ENOENT") throw e2;
+      }
+    }
+    return null;
   }
 }
 
@@ -251,6 +326,7 @@ export async function startSession(
     deck,
     parsed.meta.deck_title ?? deck,
     today,
+  paths.legacyStatePath,
   );
   const eligible = eligibleCards(parsed);
   const allDue = dueCardIds(eligible, state, today);
@@ -324,6 +400,7 @@ export async function gradeCurrent(
     deck,
     parsed.meta.deck_title ?? deck,
     today,
+  paths.legacyStatePath,
   );
 
   const card = findCard(parsed, cardId);
@@ -339,7 +416,7 @@ export async function gradeCurrent(
   state.deck.last_session = today;
   await writeState(paths.statePath, state);
 
-  const session = await readSession(paths.sessionPath);
+  const session = await readSession(paths.sessionPath, paths.legacySessionPath);
   if (session) {
     // Drop the graded card from the queue (whether or not it was at the front).
     session.queue = session.queue.filter((id) => id !== cardId);
@@ -431,6 +508,7 @@ export async function deckProgress(
     deck,
     parsed.meta.deck_title ?? deck,
     today,
+  paths.legacyStatePath,
   );
   const eligible = eligibleCards(parsed);
   let due = 0;

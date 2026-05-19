@@ -39,7 +39,7 @@ Quatre principes guident la séquence.
 | **M5** | Annales corrigées | Pratique sur sujets réels | Qualité des corrigés, cartes type "question d'examen" | M4 |
 | **M6** | Multi-élève + suivi parent | Famille avec plusieurs enfants | UX des contextes, scoping des outils | M5 (mais peut commencer plus tôt) |
 | **M7** | Analyses personnalisées | "Tes points faibles cette semaine" | Qualité des résumés LLM | M6 |
-| **M8** | Polish & Hub publish | Documentation + test cross-OS + publication | Test laure@8B, conformité Hub | M7 |
+| **M8** | Polish & Hub publish | Documentation + test cross-OS + publication | Test [machine de test]@8B, conformité Hub | M7 |
 | M9+ | Roadmap post-v1 | Mode `study` (licence), FSRS, cloze, bidirectionnel… | — | M8 |
 
 ---
@@ -84,7 +84,7 @@ Quatre principes guident la séquence.
   - **SM-2** : trajectoires de révision validées contre les valeurs canoniques de Woźniak.
   - **state.json** : invariants (pas de doublon d'id, pas d'EF < 1.3, pas d'intervalle < 1).
 
-**Critère de passage** : 100 % des tests passent en local et sur la machine de build (`xigh@192.168.1.232`). Pas de tools encore — le code est appelé depuis les tests uniquement.
+**Critère de passage** : 100 % des tests passent en local et sur la machine de build (`user@build-host`). Pas de tools encore — le code est appelé depuis les tests uniquement.
 
 **Risque** : moyen. Le parsing markdown peut être tatillon ; la robustesse aux éditions humaines est le gros sujet. Mitigation : tests aussi sur des fichiers édités à la main par l'utilisateur.
 
@@ -114,7 +114,7 @@ Quatre principes guident la séquence.
 
 **Critère de passage** :
 
-- Test E2E sur Mac (Gemma 4-E2B → vérifier que ça plante, comme attendu — confirme le floor) **et** sur `laure@192.168.1.59` (Qwen 3 VL 8B) → la session de révision tient les 4 outils sans dérapage.
+- Test E2E sur Mac (Gemma 4-E2B → vérifier que ça plante, comme attendu — confirme le floor) **et** sur `user@mac-test` (Qwen 3 VL 8B) → la session de révision tient les 4 outils sans dérapage.
 - Une session complète sur 20 cartes, avec un mix de notes, met `state.json` à jour correctement (vérifié manuellement).
 
 **Risque** : moyen-haut. C'est le **premier** test des chaînes d'outils en conditions réelles. Si Qwen 3 VL 8B dérape (saute des `revise_grade`, hallucine la fin de session…), il faut adapter le protocole — par exemple, retourner systématiquement le compteur "carte X / total" en sortie de `revise_grade` pour ancrer l'état.
@@ -160,7 +160,7 @@ Quatre principes guident la séquence.
 
 **Critère de passage** :
 
-- Session E2E complète Mac (laure) + Linux (xigh@192.168.1.232 ou local) sur **deux navigateurs** (Chrome + Firefox au minimum, Safari best-effort).
+- Session E2E complète Mac (laure) + Linux (user@build-host ou local) sur **deux navigateurs** (Chrome + Firefox au minimum, Safari best-effort).
 - Test sur 8B (Qwen 3 VL 8B sur laure) : `revise_open_session` retourne l'URL, l'élève ouvre le navigateur, fait 12 cartes, clôt la session, le LLM affiche le résumé renvoyé par le tool — sans hallucination de fin de session.
 - Aucun port orphelin après 5 cycles séquentiels d'ouverture/fermeture de sessions (`lsof -i :48000-65000`).
 
@@ -213,7 +213,7 @@ Quatre principes guident la séquence.
 **Livrables** :
 
 - Tableau hardcodé des URLs (issu de `01_sources_inventaire.md`).
-- Parser PDF (utiliser `pdf-parse` ou équivalent — à valider avec le constraint no-npm sur Mac, build sur `xigh@192.168.1.232` ne pose pas problème).
+- Parser PDF (utiliser `pdf-parse` ou équivalent — à valider avec le constraint no-npm sur Mac, build sur `user@build-host` ne pose pas problème).
 - Workflow recommandé documenté : `import_program` → `propose_cards` (chapitre par chapitre) → `validate_cards`.
 
 **Critère de passage** :
@@ -307,7 +307,7 @@ Quatre principes guident la séquence.
 **Livrables** :
 
 - README utilisateur complet du plugin (`my-plugins/revise/README.md`) : installation, configuration, premiers pas par scénario (élève collège, élève lycée, étudiant licence en mode `study`).
-- Test cross-OS sur `laure@192.168.1.59` selon le pattern documenté dans le README parent.
+- Test cross-OS sur `user@mac-test` selon le pattern documenté dans le README parent.
 - `manifest.json` propre (nom `revise`, owner `zexigh`, revision incrémentée).
 - `lms push` réussi.
 

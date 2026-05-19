@@ -8,34 +8,54 @@ export async function readState(
   deckId: string,
   deckTitle: string,
   today: string,
+  legacyPath?: string,
 ): Promise<DeckState> {
   let text: string;
+  let sourcePath = statePath;
   try {
     text = await fs.readFile(statePath, "utf-8");
   } catch (e: unknown) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      return {
-        schema_version: "1.0",
-        algorithm: "sm2",
-        deck: {
-          id: deckId,
-          title: deckTitle,
-          created: today,
-          last_session: null,
-          settings: { ...DEFAULT_SETTINGS },
-        },
-        cards: {},
-      };
+      // Backwards-compat: state moved from <deck>/state.json (alongside
+      // cards.md) to ~/.lmstudio/revise-state/. If the new path has no
+      // state yet, fall back to reading the legacy path.
+      if (legacyPath) {
+        try {
+          text = await fs.readFile(legacyPath, "utf-8");
+          sourcePath = legacyPath;
+        } catch (e2: unknown) {
+          if ((e2 as NodeJS.ErrnoException).code !== "ENOENT") throw e2;
+          return freshDeckState(deckId, deckTitle, today);
+        }
+      } else {
+        return freshDeckState(deckId, deckTitle, today);
+      }
+    } else {
+      throw e;
     }
-    throw e;
   }
-  const parsed = JSON.parse(text) as DeckState;
+  const parsed = JSON.parse(text!) as DeckState;
   if (parsed.algorithm !== "sm2") {
     throw new Error(
-      `Unsupported algorithm "${parsed.algorithm}" in ${statePath}. Plugin v1 supports sm2 only.`,
+      `Unsupported algorithm "${parsed.algorithm}" in ${sourcePath}. Plugin v1 supports sm2 only.`,
     );
   }
   return parsed;
+}
+
+function freshDeckState(deckId: string, deckTitle: string, today: string): DeckState {
+  return {
+    schema_version: "1.0",
+    algorithm: "sm2",
+    deck: {
+      id: deckId,
+      title: deckTitle,
+      created: today,
+      last_session: null,
+      settings: { ...DEFAULT_SETTINGS },
+    },
+    cards: {},
+  };
 }
 
 export async function writeState(statePath: string, state: DeckState): Promise<void> {
