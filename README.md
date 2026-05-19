@@ -1,6 +1,6 @@
 # lmstudio-plugins
 
-Plugins LM Studio développés pour la formation live **« Installez votre IA en local pour le travail ou les révisions »**, donnée le **19 mai 2026** par Philippe Anel (Scanderia).
+Plugins LM Studio développés pour la formation live **« Installez votre IA en local pour le travail ou les révisions »**, donnée le **19 mai 2026** par Scanderia.
 
 La formation est la suite locale de la Masterclass 2 (FL6) : on y montre comment faire tourner une IA sur sa propre machine, sans abonnement et sans envoyer de données vers le cloud. Ces plugins sont l'échafaudage qui rend l'inférence locale immédiatement utile pendant et après la formation, sans passer par la ligne de commande.
 
@@ -64,8 +64,11 @@ Pour publier sur le hub : `lms push` depuis le dossier du plugin (le `lms dev` d
 
 > « On aurait pu vous balancer un script llama.cpp et trois lignes de curl. Mais 1500 personnes ne peuvent pas acquérir cette compétence en 2h30. Ce n'est pas le but. Les plugins font le travail à votre place pour ce soir. Si demain vous voulez les comprendre, les forker, les modifier, le code est ouvert. C'est votre rampe. »
 
-Philippe Anel, prépa FL7, 5 mai 2026.
+Scanderia, prépa FL7, 5 mai 2026.
 
 ## Licence
 
-À définir avant la formation publique.
+[PolyForm Noncommercial License 1.0.0](./LICENSE.md) — usage gratuit
+pour l'éducation, la recherche, les particuliers, les organismes
+sans but lucratif et autres usages non commerciaux. Pour un usage
+commercial, contacter Scanderia.

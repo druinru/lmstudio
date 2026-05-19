@@ -1,6 +1,6 @@
 {
   "name": "lms-plugin-read-pdf",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Extract markdown from PDFs by rasterising pages and asking the locally-loaded vision-language model to transcribe them.",
   "main": "index.js",
   "scripts": {
@@ -8,7 +8,7 @@
     "push": "lms push"
   },
   "author": "zexigh",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "@hyzyla/pdfium": "^2.1.12",
     "@lmstudio/sdk": "^1.5.0",

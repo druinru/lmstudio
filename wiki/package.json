@@ -8,7 +8,7 @@
     "push": "lms push"
   },
   "author": "",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "@lmstudio/sdk": "^1.5.0",
     "zod": "3.25.76"
