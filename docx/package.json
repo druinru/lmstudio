@@ -1,6 +1,6 @@
 {
   "name": "lms-plugin-docx",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Round-trip Microsoft Word .docx ↔ markdown locally — read via mammoth, write via marked + docx. No VL, no cloud.",
   "main": "index.js",
   "scripts": {
@@ -8,7 +8,7 @@
     "push": "lms push"
   },
   "author": "zexigh",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "@lmstudio/sdk": "^1.5.0",
     "docx": "^9.0.0",

@@ -100,6 +100,13 @@ function postProcess(md: string): string {
     // LLMs misread it as HTML <u>. Normalise to `**x**` so the round-trip
     // looks unambiguous to downstream consumers.
     .replace(/__/g, "**")
+    // Mammoth aggressively backslash-escapes any character that could be
+    // markdown-significant — even when the context wouldn't trigger any
+    // markdown structure. Strip those escapes for the "safe" punctuation
+    // set: characters whose unescape never creates an inline structure
+    // (no `*`, `_`, `` ` ``, `[`, `]`, `\` — these stay protected because
+    // dropping their escape would alter the document's meaning).
+    .replace(/\\([.\-+!#():;,?<>=])/g, "$1")
     // Collapse runs of 3+ blank lines to a single blank line.
     .replace(/\n{3,}/g, "\n\n")
     // Trim trailing whitespace on each line.

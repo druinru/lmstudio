@@ -1,6 +1,7 @@
 import { tool, text, type ToolsProviderController } from "@lmstudio/sdk";
 import { z } from "zod";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { configSchematics } from "./configSchematics";
 import {
@@ -16,9 +17,10 @@ import { replaceInDocx } from "./docxReplace";
 import { appendAudit } from "./auditLog";
 
 const LOG_PREFIX = "[docx]";
+const DEFAULT_ROOT = path.join(os.homedir(), "Documents");
 
 function rootsHint(roots: string[]): string {
-  return roots.length ? roots.join(", ") : "(none configured — set 'Allowed root paths' first)";
+  return roots.length ? roots.join(", ") : "(none configured — enable the default root or set 'Additional allowed root paths' first)";
 }
 
 async function backupIfExists(abs: string, root: string): Promise<string | null> {
@@ -45,7 +47,10 @@ async function backupIfExists(abs: string, root: string): Promise<string | null>
 
 export async function toolsProvider(ctl: ToolsProviderController) {
   const config = ctl.getPluginConfig(configSchematics);
-  const roots = await canonicalizeRoots(config.get("allowedPaths"));
+  const useDefaultRoot = config.get("useDefaultRoot");
+  const rawRoots = config.get("allowedPaths");
+  const combinedRoots = useDefaultRoot ? [DEFAULT_ROOT, ...rawRoots] : rawRoots;
+  const roots = await canonicalizeRoots(combinedRoots);
   const fontFamily = config.get("defaultFontFamily");
   const fontSizePt = config.get("defaultFontSizePt");
   const pageMargin = config.get("pageMargin") as "normal" | "narrow" | "wide";

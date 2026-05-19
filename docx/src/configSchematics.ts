@@ -1,12 +1,25 @@
+import * as path from "node:path";
+import * as os from "node:os";
 import { createConfigSchematics } from "@lmstudio/sdk";
 
+const DEFAULT_ROOT = path.join(os.homedir(), "Documents");
+
 export const configSchematics = createConfigSchematics()
+  .field(
+    "useDefaultRoot",
+    "boolean",
+    {
+      displayName: `Enable default root (${DEFAULT_ROOT})`,
+      hint: `When ON, ${DEFAULT_ROOT} is always an allowed root (auto-created if missing). Turn OFF to restrict access to the paths listed below only.`,
+    },
+    true,
+  )
   .field(
     "allowedPaths",
     "stringArray",
     {
-      displayName: "Allowed root paths",
-      hint: "Absolute paths (~ allowed) under which .docx files can be read or written. If empty, all paths are refused — set at least one root.",
+      displayName: "Additional allowed root paths",
+      hint: "Extra absolute paths (~ allowed) under which .docx files can be read or written. These add to the default root above.",
     },
     [],
   )
