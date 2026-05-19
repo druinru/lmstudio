@@ -1,0 +1,20 @@
+{
+  "name": "lms-plugin-maths-bac",
+  "version": "0.1.0",
+  "description": "Vérification anti-hallucination de théorèmes et formules pour le bac maths. Pattern multi-source comme citation-verifier, étendu aux formules LaTeX/Unicode.",
+  "main": "index.js",
+  "scripts": {
+    "dev": "lms dev",
+    "push": "lms push"
+  },
+  "author": "zexigh",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "dependencies": {
+    "@lmstudio/sdk": "^1.5.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.8",
+    "typescript": "^5.5.4"
+  }
+}

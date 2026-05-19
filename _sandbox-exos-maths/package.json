@@ -1,0 +1,21 @@
+{
+  "name": "lms-plugin-sandbox-exos-maths",
+  "version": "0.1.0",
+  "description": "Sandbox plugin — génère des fiches d'exercices de maths bac (suites, dérivation, intégrales, binomiale) via le générateur déterministe + curateur LLM local. Démo 'génération sous les yeux'.",
+  "private": true,
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "lms dev"
+  },
+  "author": "zexigh",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "dependencies": {
+    "@lmstudio/sdk": "^1.5.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.8",
+    "typescript": "^5.5.4"
+  }
+}

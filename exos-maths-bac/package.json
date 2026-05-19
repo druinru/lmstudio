@@ -1,0 +1,21 @@
+{
+  "name": "lms-plugin-exos-maths-bac",
+  "version": "0.1.0",
+  "description": "Génère des fiches d'exercices de maths bac (terminale) — suites, dérivation, intégrales, binomiale — via un pipeline déterministe + curateur LLM local. Justesse mathématique garantie, habillage pédagogique contextualisé.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "lms dev",
+    "push": "npm run build && lms push"
+  },
+  "author": "zexigh",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "dependencies": {
+    "@lmstudio/sdk": "^1.5.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.8",
+    "typescript": "^5.5.4"
+  }
+}

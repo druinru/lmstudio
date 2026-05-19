@@ -1,0 +1,20 @@
+{
+  "name": "lms-plugin-citation-verifier",
+  "version": "0.1.0",
+  "description": "Verify philosophical / academic citations against multi-source web evidence. Refuses to invent.",
+  "main": "index.js",
+  "scripts": {
+    "dev": "lms dev",
+    "push": "lms push"
+  },
+  "author": "zexigh",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "dependencies": {
+    "@lmstudio/sdk": "^1.5.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.41",
+    "typescript": "5.5"
+  }
+}
